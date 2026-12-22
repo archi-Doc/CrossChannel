@@ -241,6 +241,11 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
 
     #endregion
 
+    /// <summary>
+    /// Gets the number of registered links, including weak links whose instances were collected but not yet removed.
+    /// </summary>
+    public int Count => this.list.Count;
+
     internal TService Broker { get; }
 
     internal Lock LockObject { get; }
@@ -281,6 +286,20 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     }
 
     /// <summary>
+    /// Gets the shared link array and a hint of the number of links. Intended for the generated broker code.<br/>
+    /// Treat the array as read-only and read each entry with <c>Volatile.Read</c>: unused slots are <see langword="null"/>,
+    /// and links may be added or closed concurrently, so check <see cref="Link.IsOpen"/>.
+    /// CountHint is only an allocation hint, not a snapshot or an iteration limit.
+    /// </summary>
+    /// <returns>The shared link array and an approximate link count.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public (Link?[] Links, int CountHint) DangerousGetLinks() => this.list.GetValuesAndCountHint();
+
+    /// <inheritdoc/>
+    public override TService GetBroker() => this.Broker;
+
+    /// <summary>
     /// Registers the instance. <see cref="LockObject"/> must be held by the caller.<br/>
     /// A keyed channel shares the lock with its map, so the caller can add the node and the link atomically.
     /// </summary>
@@ -305,25 +324,6 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
 
         return link;
     }
-
-    /// <summary>
-    /// Gets the number of registered links, including weak links whose instances were collected but not yet removed.
-    /// </summary>
-    public int Count => this.list.Count;
-
-    /// <summary>
-    /// Gets the shared link array and a hint of the number of links. Intended for the generated broker code.<br/>
-    /// Treat the array as read-only and read each entry with <c>Volatile.Read</c>: unused slots are <see langword="null"/>,
-    /// and links may be added or closed concurrently, so check <see cref="Link.IsOpen"/>.
-    /// CountHint is only an allocation hint, not a snapshot or an iteration limit.
-    /// </summary>
-    /// <returns>The shared link array and an approximate link count.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public (Link?[] Links, int CountHint) DangerousGetLinks() => this.list.GetValuesAndCountHint();
-
-    /// <inheritdoc/>
-    public override TService GetBroker() => this.Broker;
 
     private void Remove(Link link)
     {

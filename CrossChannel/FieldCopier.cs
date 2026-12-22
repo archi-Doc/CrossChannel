@@ -74,9 +74,9 @@ public static class FieldCopier
             return static (ref T source, ref T destination) => { };
         }
 
-        return RuntimeFeature.IsDynamicCodeSupported ?
-            CreateCompiledDelegate<T>(fields) :
-            CreateReflectionDelegate<T>(fields);
+        return RuntimeFeature.IsDynamicCodeSupported
+            ? CreateCompiledDelegate<T>(fields)
+            : CreateReflectionDelegate<T>(fields);
     }
 
     private static FieldInfo[] GetFields([DynamicallyAccessedMembers(CopiedMembers)] Type type)
