@@ -1,6 +1,7 @@
 // Copyright (c) All contributors. All rights reserved. Licensed under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -170,6 +171,51 @@ public class FieldCopierTest
     }
 
     [Fact]
+    public void CopiesReadonlyAndMutableFieldsOfEveryKindOfType()
+    {// The compiled delegate copies readonly fields through a generic helper, which must work with every type of field.
+        Verify(true);
+        Verify('a');
+        Verify((sbyte)-1);
+        Verify((byte)1);
+        Verify((short)-2);
+        Verify((ushort)2);
+        Verify(-3);
+        Verify(3u);
+        Verify(-4L);
+        Verify(4ul);
+        Verify((nint)5);
+        Verify(1.5f);
+        Verify(2.5d);
+        Verify(3.5m);
+        Verify((Half)4.5f);
+        Verify(Int128.MinValue);
+        Verify(DayOfWeek.Friday);
+        Verify(DateTimeOffset.UnixEpoch);
+        Verify(new Guid(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
+        Verify<int?>(6);
+        Verify<int?>(null);
+        Verify((7, "seven", (8L, new object()))); // A struct which holds references.
+        Verify<ReadOnlyMemory<char>>("memory".AsMemory());
+
+        Verify("text");
+        Verify<string?>(null);
+        Verify(new object());
+        Verify(new[] { 1, 2, });
+        Verify(new string[1, 2]);
+        Verify<Action>(static () => { });
+        Verify<IComparable>("interface");
+
+        static void Verify<T>(T value)
+        {
+            var source = new FieldTarget<T>(value);
+            var destination = new FieldTarget<T>(default!);
+            FieldCopier.Copy(ref source, ref destination);
+            Assert.True(EqualityComparer<T>.Default.Equals(value, destination.ReadonlyValue), $"readonly {typeof(T)}");
+            Assert.True(EqualityComparer<T>.Default.Equals(value, destination.Value), $"{typeof(T)}");
+        }
+    }
+
+    [Fact]
     public unsafe void ReflectionDelegateMatchesCompiledDelegate()
     {// The reflection delegate is used under Native AOT; run it under JIT as well (through private reflection).
         var getFields = typeof(FieldCopier).GetMethod("GetFields", BindingFlags.Static | BindingFlags.NonPublic, [typeof(Type)]);
@@ -210,6 +256,15 @@ public class FieldCopierTest
 
     private static void PointerTargetFunction()
     {
+    }
+
+    private sealed class FieldTarget<T>(T value)
+    {
+        private readonly T readonlyValue = value;
+
+        public T ReadonlyValue => this.readonlyValue;
+
+        public T Value { get; private set; } = value;
     }
 
     private sealed class NoFieldTarget

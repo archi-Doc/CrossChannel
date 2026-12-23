@@ -9,9 +9,8 @@ using Xunit;
 namespace XUnitTest;
 
 /// <summary>
-/// Keyed channels are stored in a hashtable keyed by (service type, key type).<br/>
-/// These tests use enough distinct key types for several of them to land in the same bucket,
-/// which is where a lookup that only compares the service type would return the wrong map.
+/// Every pair of a service type and a key type has its own map of keyed channels.<br/>
+/// These tests use many key types on one service, where a lookup that only considers the service type would return the wrong map.
 /// </summary>
 public class KeyTypeCollisionTest
 {
@@ -59,7 +58,7 @@ public class KeyTypeCollisionTest
     {
         var radio = new LocalRadio();
 
-        // Every key type gets its own map, even when several of them share a bucket.
+        // Every key type gets its own map, whether it is a value type or a reference type.
         Open<K01>(radio, 1);
         Open<K02>(radio, 2);
         Open<K03>(radio, 3);
@@ -80,7 +79,7 @@ public class KeyTypeCollisionTest
 
     [Fact]
     public void HundredsOfKeyTypesOnOneService()
-    {// The table is rebuilt several times, while many of its buckets hold more than one key type.
+    {// The table of the maps grows several times.
         const int depth = 20;
         var radio = new LocalRadio();
         var channels = new Dictionary<Type, Channel>();

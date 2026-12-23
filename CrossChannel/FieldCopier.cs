@@ -150,7 +150,7 @@ public static class FieldCopier
 
     private static void SetReadonlyField<T>(ref T target, T value)
     {
-        Unsafe.AsRef<T>(ref target) = value;
+        target = value;
     }
 
     private static void CopyFieldValue(FieldInfo field, object destination, object source)

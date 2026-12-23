@@ -175,9 +175,10 @@ public class KeyedMapTest
         OpenTemporary(radio, -3, 1); // The first receiver of this key is collected, and the second one stays.
         var weakLink2 = radio.OpenWithKey<ICounterService, int>(weak2, -3, true)!;
 
+        var links = new List<Channel<ICounterService>.Link>();
         for (var i = 0; i < batches; i++)
         {
-            OpenTemporary(radio, i * batchSize, batchSize);
+            links.AddRange(OpenTemporary(radio, i * batchSize, batchSize));
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
@@ -185,6 +186,10 @@ public class KeyedMapTest
 
         var remaining = Enumerable.Range(0, batchSize * batches).Count(x => radio.TryGetChannelWithKey<ICounterService, int>(x, out _));
         remaining.Is(x => x <= batchSize * batches / 2); // The exact number depends on the timing of the garbage collections.
+        for (var key = 0; key < links.Count; key++)
+        {// The links are closed when their channel leaves the map.
+            links[key].IsOpen.Is(radio.TryGetChannelWithKey<ICounterService, int>(key, out _));
+        }
 
         // The channels with a living receiver are kept.
         strongLink.IsOpen.IsTrue();
@@ -200,13 +205,8 @@ public class KeyedMapTest
         weak2.Count.Is(1);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void OpenTemporary(LocalRadio radio, int start, int count)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                radio.OpenWithKey<ICounterService, int>(new CounterService(), start + i, true).IsNotNull();
-            }
-        }
+        static Channel<ICounterService>.Link[] OpenTemporary(LocalRadio radio, int start, int count)
+            => Enumerable.Range(start, count).Select(x => radio.OpenWithKey<ICounterService, int>(new CounterService(), x, true)!).ToArray();
     }
 
     [Fact]

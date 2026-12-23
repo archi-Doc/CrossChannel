@@ -40,6 +40,11 @@ public abstract class Channel
     internal int KeyHash { get; set; }
 
     /// <summary>
+    /// Gets the number of the service type (<see cref="TypeIndex"/>).
+    /// </summary>
+    internal abstract int ServiceIndex { get; }
+
+    /// <summary>
     /// Gets the broker of the channel. Calling a method of the broker invokes that method on every subscribed instance.
     /// </summary>
     /// <returns>The broker, which implements the service interface.</returns>
@@ -49,9 +54,7 @@ public abstract class Channel
     /// Closes all links and leaves the keyed map, if every linked instance has been collected.<br/>
     /// Called only by the map which holds this channel, with the lock held.
     /// </summary>
-    internal virtual void CloseIfCollected()
-    {
-    }
+    internal abstract void CloseIfCollected();
 }
 
 /// <summary>
@@ -140,6 +143,9 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     /// Gets the number of registered links, including weak links whose instances were collected but not yet removed.
     /// </summary>
     public int Count => Volatile.Read(ref this.count); // It may lead to inconsistent results between 'count' and 'links'.
+
+    /// <inheritdoc/>
+    internal override int ServiceIndex => TypeIndex.Service<TService>.Value;
 
     internal TService Broker { get; }
 

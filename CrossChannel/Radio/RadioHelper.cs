@@ -7,35 +7,11 @@ namespace CrossChannel;
 /// <summary>
 /// The keyed channel operations shared by <see cref="Radio"/> and <see cref="LocalRadio"/>.<br/>
 /// The keyed channels of a service type and a key type are held by a <see cref="KeyedChannelMap{TKey}"/>
-/// (key -> <see cref="Channel{TService}"/>), which is stored in a <see cref="ThreadsafeTwoTypeKeyHashtable{TValue}"/> and never removed.<br/>
+/// (key -> <see cref="Channel{TService}"/>), which belongs to a <see cref="LocalRadio"/> and is never removed.<br/>
 /// The two types determine the types of the map and of its channels, so they are cast without a check.
 /// </summary>
 internal static class RadioHelper
 {
-    /// <summary>
-    /// Gets the keyed map of the service type and <typeparamref name="TKey"/>.
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="twoTypeToMap">The table of keyed maps.</param>
-    /// <param name="serviceType">The type of the service.</param>
-    /// <returns>The map, or <see langword="null"/> if no channel has been opened with the service type and the key type.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static KeyedChannelMap<TKey>? TryGetMap<TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap, Type serviceType)
-        where TKey : notnull
-        => twoTypeToMap.TryGetValue(serviceType, typeof(TKey), out var map) ? Unsafe.As<KeyedChannelMap<TKey>>(map) : null;
-
-    /// <summary>
-    /// Gets the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>, adding it if it does not exist.
-    /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="twoTypeToMap">The table of keyed maps.</param>
-    /// <returns>The map.</returns>
-    public static KeyedChannelMap<TKey> GetOrAddMap<TService, TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap)
-        where TService : class, IRadioService
-        where TKey : notnull
-        => Unsafe.As<KeyedChannelMap<TKey>>(twoTypeToMap.GetOrAdd(typeof(TService), typeof(TKey), static (x, y) => new KeyedChannelMap<TKey>()));
-
     /// <summary>
     /// Tries to get the channel associated with the key from the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>.
     /// </summary>
@@ -50,24 +26,6 @@ internal static class RadioHelper
         where TKey : notnull
     {
         channel = Unsafe.As<Channel<TService>>(map?.Find(key));
-        return channel is not null;
-    }
-
-    /// <summary>
-    /// Tries to get the channel associated with the service type and the key.
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="twoTypeToMap">The table of keyed maps.</param>
-    /// <param name="serviceType">The type of the service.</param>
-    /// <param name="key">The key.</param>
-    /// <param name="channel">When this method returns, contains the channel, if it is found.</param>
-    /// <returns><see langword="true"/> if the channel is found; otherwise, <see langword="false"/>.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
-    public static bool TryGetChannelWithKey<TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap, Type serviceType, TKey key, [MaybeNullWhen(false)] out Channel channel)
-        where TKey : notnull
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        channel = TryGetMap<TKey>(twoTypeToMap, serviceType)?.Find(key);
         return channel is not null;
     }
 
