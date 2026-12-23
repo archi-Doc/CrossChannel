@@ -14,8 +14,6 @@ using CrossChannel.Internal;
 
 namespace CrossChannel;
 
-#pragma warning disable SA1311 // Static readonly fields should begin with upper-case letter
-
 /// <summary>
 /// The process-wide radio: instances subscribe to a service interface with <see cref="Open{TService}(TService, bool)"/>
 /// and messages are sent through <see cref="Send{TService}"/>.<br/>
@@ -38,15 +36,15 @@ public static class Radio
 
         private static Channel<TService> Initialize()
         {
-            var value = (Channel<TService>)typeToChannel.GetOrAdd(typeof(TService), static _ => RadioServiceRegistry.GetRegistration<TService>().ChannelFactory());
+            var value = SharedRadio.GetChannel<TService>();
             Volatile.Write(ref channel, value);
             return value;
         }
     }
 
     /// <summary>
-    /// Caches the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>, so that keyed operations skip the two-type lookup.<br/>
-    /// Maps are never removed from <see cref="twoTypeToMap"/>, so the cached map never goes stale. The map is added only by
+    /// Caches the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>, so that keyed operations skip the lookup in <see cref="SharedRadio"/>.<br/>
+    /// Maps are never removed from the radio, so the cached map never goes stale. The map is added only by
     /// <see cref="GetOrAddMap"/>, which caches it before any channel is added to it, so a missing cache means that no channel exists.
     /// </summary>
     /// <typeparam name="TService">The type of the service.</typeparam>
@@ -75,14 +73,13 @@ public static class Radio
 
         private static KeyedChannelMap<TKey> Initialize()
         {
-            var value = RadioHelper.GetOrAddMap<TService, TKey>(twoTypeToMap);
+            var value = SharedRadio.GetOrAddMap<TService, TKey>();
             Volatile.Write(ref map, value);
             return value;
         }
     }
 
-    private static readonly ThreadsafeTypeKeyHashtable<Channel> typeToChannel = new();
-    private static readonly ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap = new(); // KeyedChannelMap<TKey> // Channel is Channel<TService>
+    private static readonly LocalRadio SharedRadio = new(); // Holds the channels. The classes above only cache them.
 
     #endregion
 
@@ -105,10 +102,7 @@ public static class Radio
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
     public static Channel GetChannel(Type serviceType)
-    {
-        ArgumentNullException.ThrowIfNull(serviceType);
-        return typeToChannel.GetOrAdd(serviceType, static a => RadioServiceRegistry.GetRegistration(a).ChannelFactory());
-    }
+        => SharedRadio.GetChannel(serviceType);
 
     /// <summary>
     /// Tries to get the keyed channel for the specified service type and key. No channel is created.<br/>
@@ -138,7 +132,7 @@ public static class Radio
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
     public static bool TryGetChannelWithKey<TKey>(Type serviceType, TKey key, [MaybeNullWhen(false)] out Channel channel)
         where TKey : notnull
-        => RadioHelper.TryGetChannelWithKey(twoTypeToMap, serviceType, key, out channel);
+        => SharedRadio.TryGetChannelWithKey(serviceType, key, out channel);
 
     /// <summary>
     /// Subscribes the instance to the channel of the specified service type.

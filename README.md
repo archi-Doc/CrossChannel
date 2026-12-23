@@ -1,6 +1,6 @@
 # CrossChannel
 
-A fast, interface-based Pub/Sub library for .NET 10.
+A fast, interface-based Pub/Sub library for .NET 11.
 
 [![Nuget](https://img.shields.io/nuget/v/Arc.CrossChannel)](https://www.nuget.org/packages/Arc.CrossChannel) [![Build and Test](https://github.com/archi-Doc/CrossChannel/actions/workflows/test.yml/badge.svg)](https://github.com/archi-Doc/CrossChannel/actions/workflows/test.yml)
 
@@ -41,9 +41,9 @@ A fast, interface-based Pub/Sub library for .NET 10.
 
 ## Requirements
 
-- **.NET 10 or later**: the package contains a `net10.0` library.
-- **A Roslyn 5.0 or later compiler**: the .NET 10 SDK (10.0.100 or later) or Visual Studio 2026 (18.0 or later). The source generator is built against Roslyn 5.0. An older compiler skips it with warning CS9057; the build still succeeds, but using a service then throws `InvalidOperationException` at runtime because no service was registered.
-- Dependencies are installed automatically: FastExpressionCompiler and Microsoft.Extensions.DependencyInjection.Abstractions.
+- **.NET 11 or later**: the package contains a `net11.0` library.
+- **A Roslyn 5.12 or later compiler**: the .NET 11 SDK (11.0.100 or later) or Visual Studio 2026 (18.12 or later). The source generator is built against Roslyn 5.12. An older compiler skips it with warning CS9057; the build still succeeds, but using a service then throws `InvalidOperationException` at runtime because no service was registered.
+- The only dependency, FastExpressionCompiler, is installed automatically.
 
 
 
@@ -381,7 +381,7 @@ using (radio.Open<IMessageService>(new MessageService("Local: ")))
 
 ### Dependency injection
 
-`AddCrossChannel` registers the radio services in an `IServiceCollection`. Building the provider needs the `Microsoft.Extensions.DependencyInjection` package; CrossChannel itself references only the abstractions.
+`AddCrossChannel` registers the radio services in an `IServiceCollection`. Building the provider needs the `Microsoft.Extensions.DependencyInjection` package; CrossChannel itself uses only the abstractions, which are part of .NET 11.
 
 ```csharp
 using CrossChannel;
@@ -552,14 +552,14 @@ dotnet build CrossChannel.slnx -c Release -warnaserror
 dotnet test --solution CrossChannel.slnx -c Release --no-build
 ```
 
-`global.json` selects the Microsoft.Testing.Platform runner, so `dotnet test` takes `--solution` or `--project` (.NET 10 SDK or later). `XUnitTest` covers delivery, subscription lifetimes, keyed channels, concurrency, DI, and field copying. `GeneratorTest` runs the generator with Roslyn, checks the diagnostics for invalid declarations, and checks that the generated code compiles without warnings.
+The .NET 11 SDK is required. `global.json` selects the Microsoft.Testing.Platform runner, so `dotnet test` takes `--solution` or `--project`. `XUnitTest` covers delivery, subscription lifetimes, keyed channels, concurrency, DI, and field copying. `GeneratorTest` runs the generator with Roslyn, checks the diagnostics for invalid declarations, and checks that the generated code compiles without warnings.
 
 The test projects are executables, so collect coverage by running them under `dotnet-coverage` after building:
 
 ```sh
 dotnet tool install --global dotnet-coverage
-dotnet-coverage collect -f cobertura -o TestResults/runtime.cobertura.xml dotnet XUnitTest/bin/Release/net10.0/XUnitTest.dll
-dotnet-coverage collect -f cobertura -o TestResults/generator.cobertura.xml dotnet GeneratorTest/bin/Release/net10.0/GeneratorTest.dll
+dotnet-coverage collect -f cobertura -o TestResults/runtime.cobertura.xml dotnet XUnitTest/bin/Release/net11.0/XUnitTest.dll
+dotnet-coverage collect -f cobertura -o TestResults/generator.cobertura.xml dotnet GeneratorTest/bin/Release/net11.0/GeneratorTest.dll
 ```
 
 In the runtime report, read the `CrossChannel` package; in the generator report, the `CrossChannelGenerator` package. Native AOT itself is checked only by `AotTest` below.
@@ -568,7 +568,7 @@ In the runtime report, read the `CrossChannel` package; in the generator report,
 
 ```powershell
 dotnet publish AotTest/AotTest.csproj -c Release -r win-x64 -warnaserror
-./AotTest/bin/Release/net10.0/win-x64/publish/AotTest.exe --require-no-dynamic-code
+./AotTest/bin/Release/net11.0/win-x64/publish/AotTest.exe --require-no-dynamic-code
 ```
 
 `AotTest` sets `PublishAot` in its project file, so the setting does not propagate to the `netstandard2.0` source generator project. Without a native linker, the trimming and the reflection fallback can be checked on CoreCLR instead (this does not replace the Native AOT run):
@@ -627,7 +627,7 @@ PS: [upta/pubsub](https://github.com/upta/pubsub)
 **CrossChannel operations** ([CrossChannelBenchmark](/Benchmark/Benchmarks/CrossChannelBenchmark.cs)): the `Class_` rows use `LocalRadio` (formerly `RadioClass`). The `Class_` and `OpenSend8_Key` benchmarks are currently commented out in the benchmark code.
 
 - `Radio` is the fastest since it caches channels in static generic types.
-- `LocalRadio` looks channels up in a lock-free type-keyed hashtable, which is a bit slower than static caching, but still fast enough.
+- `LocalRadio` looks channels up in a lock-free table indexed by the service type, which is a bit slower than static caching, but still fast enough.
 - Keyed channels are slightly slower.
 - Weak subscriptions allocate a weak-reference object in addition to their link.
 

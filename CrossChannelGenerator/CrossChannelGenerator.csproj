@@ -29,7 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Keep the compiler of the oldest supported SDK (.NET 10.0.1xx = Roslyn 5.0): an older compiler skips a generator built against a newer one (CS9057). Analyzers 5.0.0 does not exist. -->
+    <!-- Keep the compiler of the oldest supported SDK (.NET 11.0.1xx = Roslyn 5.12): an older compiler skips a generator built against a newer one (CS9057). -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" PrivateAssets="all" />
     <PackageReference Include="StyleCop.Analyzers" Version="1.4.47-beta">

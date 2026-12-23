@@ -10,11 +10,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
     - name: Setup .NET Core
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
     - name: Install dependencies
       run: dotnet restore
     - name: Build
@@ -35,11 +35,11 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
     - name: Setup .NET Core
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
     - name: Install the Native AOT prerequisites
       if: runner.os == 'Linux'
       run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
@@ -49,7 +49,7 @@ jobs:
       run: dotnet publish AotTest/AotTest.csproj -c Release -r ${{ matrix.rid }} -warnaserror
     - name: Run (Linux)
       if: runner.os == 'Linux'
-      run: ./AotTest/bin/Release/net10.0/linux-x64/publish/AotTest --require-no-dynamic-code
+      run: ./AotTest/bin/Release/net11.0/linux-x64/publish/AotTest --require-no-dynamic-code
     - name: Run (Windows)
       if: runner.os == 'Windows'
-      run: ./AotTest/bin/Release/net10.0/win-x64/publish/AotTest.exe --require-no-dynamic-code
+      run: ./AotTest/bin/Release/net11.0/win-x64/publish/AotTest.exe --require-no-dynamic-code

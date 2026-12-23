@@ -45,7 +45,15 @@ public class RadioServiceRegistration
     public Channel EmptyChannel
         => Volatile.Read(ref this.emptyChannel) ?? this.PrepareEmptyChannel();
 
+    /// <summary>
+    /// Gets the number of the service type (<see cref="Internal.TypeIndex"/>).<br/>
+    /// It is taken from a channel, since <see cref="ServiceType"/> cannot be used as a type argument without reflection.
+    /// </summary>
+    internal int ServiceIndex
+        => this.serviceIndex >= 0 ? this.serviceIndex : (this.serviceIndex = this.EmptyChannel.ServiceIndex);
+
     private Channel? emptyChannel;
+    private int serviceIndex = -1;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RadioServiceRegistration"/> class.

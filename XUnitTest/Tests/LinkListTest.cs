@@ -185,6 +185,28 @@ public class LinkListTest
     }
 
     [Fact]
+    public void SmallArrayIsNotShrunk()
+    {// Shrinking a small array saves almost nothing, and it would soon grow again.
+        var channel = new Channel<ITestService>();
+        var links = Enumerable.Range(0, 8).Select(_ => channel.Open(new TestService())!).ToArray();
+        var array = channel.DangerousGetLinks().Links;
+        array.Length.Is(8);
+
+        foreach (var x in links)
+        {
+            x.Dispose();
+        }
+
+        for (var i = 0; i < Channel.TrimThreshold * 2; i++)
+        {// Trims run while the channel has at most one link.
+            using var temporary = channel.Open(new TestService());
+        }
+
+        ReferenceEquals(channel.DangerousGetLinks().Links, array).IsTrue();
+        AssertConsistent(channel, []);
+    }
+
+    [Fact]
     public void RandomChurnKeepsTheLinkArrayConsistent()
     {
         var random = new Random(12345);

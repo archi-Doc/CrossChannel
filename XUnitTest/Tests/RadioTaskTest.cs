@@ -159,6 +159,17 @@ public class RadioTaskTest
     }
 
     [Fact]
+    public async Task AggregateNeverLeavesTheSenderWaiting()
+    {// Modifying the array is not allowed. If it is modified anyway, the task fails: the exception neither escapes the continuation nor gets lost.
+        var pending = new TaskCompletionSource<RadioResult<int>>();
+        var tasks = new[] { pending.Task, Task.FromResult(new RadioResult<int>(1)), };
+        var task = RadioTask.AggregateAsync(tasks, tasks.Length);
+        tasks[1] = null!;
+        pending.SetException(new InvalidOperationException());
+        await Assert.ThrowsAsync<NullReferenceException>(async () => await task);
+    }
+
+    [Fact]
     public async Task AggregateCanceledTask()
     {
         using var cts = new CancellationTokenSource();
