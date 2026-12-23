@@ -1,5 +1,7 @@
 // Copyright (c) All contributors. All rights reserved. Licensed under the MIT license.
 
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using CrossChannel;
 using Xunit;
@@ -45,6 +47,13 @@ public class KeyTypeCollisionTest
 
     private sealed class K16;
 
+    private sealed class Nested<T>;
+
+    private sealed class Pair<T1, T2>
+    {
+        public static readonly Pair<T1, T2> Instance = new();
+    }
+
     [Fact]
     public void ManyKeyTypesOnOneService()
     {
@@ -67,6 +76,48 @@ public class KeyTypeCollisionTest
         Open<K14>(radio, 14);
         Open<K15>(radio, 15);
         Open<K16>(radio, 16);
+    }
+
+    [Fact]
+    public void HundredsOfKeyTypesOnOneService()
+    {// The table is rebuilt several times, while many of its buckets hold more than one key type.
+        const int depth = 20;
+        var radio = new LocalRadio();
+        var channels = new Dictionary<Type, Channel>();
+
+        VisitRows<object>(true, depth);
+        channels.Count.Is(depth * depth);
+        channels.Values.Distinct().Count().Is(channels.Count);
+        VisitRows<object>(false, depth); // Every key type still finds its own channel.
+
+        void VisitRows<T>(bool open, int remaining)
+        {
+            if (remaining > 0)
+            {
+                VisitColumns<T, object>(open, depth);
+                VisitRows<Nested<T>>(open, remaining - 1);
+            }
+        }
+
+        void VisitColumns<T1, T2>(bool open, int remaining)
+        {
+            if (remaining == 0)
+            {
+                return;
+            }
+
+            var key = Pair<T1, T2>.Instance;
+            radio.TryGetChannelWithKey<ITestService, Pair<T1, T2>>(key, out var channel).Is(!open);
+            if (open)
+            {
+                radio.OpenWithKey<ITestService, Pair<T1, T2>>(new TestService(), key).IsNotNull();
+                radio.TryGetChannelWithKey<ITestService, Pair<T1, T2>>(key, out channel).IsTrue();
+                channels.Add(typeof(Pair<T1, T2>), channel!);
+            }
+
+            ReferenceEquals(channel, channels[typeof(Pair<T1, T2>)]).IsTrue();
+            VisitColumns<T1, Nested<T2>>(open, remaining - 1);
+        }
     }
 
     [Fact]

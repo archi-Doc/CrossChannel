@@ -2,6 +2,7 @@
 
 using System;
 using System.Linq;
+using System.Reflection;
 using CrossChannel;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -47,6 +48,35 @@ public class ServiceRegistrationTest
         var provider = services.BuildServiceProvider();
         provider.GetService<ISender<IManualRegistrationService>>().IsNull();
         provider.GetRequiredService<IChannel<IManualRegistrationService>>().IsNotNull();
+    }
+
+    [Fact]
+    public void RegistrationsMatchTheAttributes()
+    {// The generator reads the attributes at compile time with its own copy of the default values.
+        Verify<ITestService>(); // The default values.
+        Verify<ISingleLinkCounterService>();
+        Verify<IZeroLinkService>();
+        Verify<IManualRegistrationService>();
+        new RadioServiceAttribute().MaxLinks.Is(int.MaxValue);
+        new RadioServiceAttribute().AutoRegisterServiceAndSender.IsTrue();
+
+        static void Verify<TService>()
+            where TService : class, IRadioService
+        {
+            var attribute = typeof(TService).GetCustomAttribute<RadioServiceAttribute>()!;
+            var registration = RadioServiceRegistry.GetRegistration<TService>();
+            registration.MaxLinks.Is(attribute.MaxLinks);
+            registration.AutoRegisterServiceAndSender.Is(attribute.AutoRegisterServiceAndSender);
+        }
+    }
+
+    [Fact]
+    public void GeneratorOptionsAreDisabledByDefault()
+    {
+        var options = new CrossChannelGeneratorOptionsAttribute();
+        options.AttachDebugger.IsFalse();
+        options.GenerateToFile.IsFalse();
+        typeof(Playground.IGeneratorOption).GetCustomAttribute<CrossChannelGeneratorOptionsAttribute>()!.GenerateToFile.IsFalse();
     }
 
     [Fact]

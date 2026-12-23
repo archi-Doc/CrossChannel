@@ -82,6 +82,78 @@ public class LinkListTest
     }
 
     [Fact]
+    public void UnusedSlotsAreTakenBeforeClosedOnes()
+    {
+        var channel = new Channel<ITestService>();
+        var links = Enumerable.Range(0, 5).Select(_ => channel.Open(new TestService())!).ToArray();
+        var array = channel.DangerousGetLinks().Links;
+        array.Length.Is(8);
+        links[4].Dispose(); // The last used slot.
+        links[1].Dispose();
+
+        foreach (var index in new[] { 5, 6, 7, 4, 1, })
+        {
+            var link = channel.Open(new TestService())!;
+            ReferenceEquals(array[index], link).IsTrue();
+        }
+
+        ReferenceEquals(channel.DangerousGetLinks().Links, array).IsTrue();
+        channel.GetBroker().Double(1).Count.Is(8);
+    }
+
+    [Fact]
+    public void ClosedSlotsAreReusedInOrderManyTimes()
+    {// With a full array, closing a link and opening another one goes through the queue of the closed slots over and over.
+        var channel = new Channel<ITestService>();
+        var open = new Queue<Channel<ITestService>.Link>(Enumerable.Range(0, 8).Select(_ => channel.Open(new TestService())!));
+        var array = channel.DangerousGetLinks().Links;
+        for (var i = 0; i < Channel.TrimThreshold * 4; i++)
+        {
+            for (var n = 0; n < 3; n++)
+            {
+                open.Dequeue().Dispose();
+            }
+
+            for (var n = 0; n < 3; n++)
+            {
+                var link = channel.Open(new TestService())!;
+                ReferenceEquals(array[((i * 3) + n) % array.Length], link).IsTrue(); // The oldest link was there.
+                open.Enqueue(link);
+            }
+        }
+
+        ReferenceEquals(channel.DangerousGetLinks().Links, array).IsTrue();
+        AssertConsistent(channel, open);
+    }
+
+    [Theory]
+    [InlineData(new[] { 0, 1, 2, 3, 4, })]
+    [InlineData(new[] { 4, 3, 2, 1, 0, })]
+    [InlineData(new[] { 2, 4, 0, 3, 1, })]
+    public void EmptiedChannelStartsOverFromTheFirstSlot(int[] closingOrder)
+    {
+        var channel = new Channel<ITestService>();
+        Channel<ITestService>.Link?[]? array = null;
+        for (var round = 0; round < 3; round++)
+        {
+            var links = closingOrder.Select(_ => channel.Open(new TestService())!).ToArray();
+            array ??= channel.DangerousGetLinks().Links;
+            ReferenceEquals(channel.DangerousGetLinks().Links, array).IsTrue();
+            for (var i = 0; i < array.Length; i++)
+            {
+                ReferenceEquals(array[i], i < links.Length ? links[i] : null).IsTrue();
+            }
+
+            foreach (var x in closingOrder)
+            {
+                links[x].Dispose();
+            }
+
+            AssertConsistent(channel, []);
+        }
+    }
+
+    [Fact]
     public void ArrayShrinksAfterLinksAreClosedAndGrowsAgain()
     {
         var channel = new Channel<ITestService>();

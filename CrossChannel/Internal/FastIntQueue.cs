@@ -6,12 +6,11 @@ namespace CrossChannel;
 
 /// <summary>
 /// A FIFO queue of free slot indices, used by the link list of <see cref="Channel{TService}"/>.<br/>
-/// It never grows on Enqueue; <see cref="Reset"/> sets a new capacity and refills it.
-/// The caller keeps the queue within its capacity (the free and the used slots add up to the capacity).
+/// It never grows on Enqueue. The caller keeps the queue within its capacity (the free and the used slots add up to the capacity).
 /// </summary>
 internal sealed class FastIntQueue
 {
-    private int[] array;
+    private readonly int[] array;
     private int head;
     private int tail;
     private int size;
@@ -54,28 +53,12 @@ internal sealed class FastIntQueue
     }
 
     /// <summary>
-    /// Discards all items and fills the queue with the consecutive integers [<paramref name="start"/>, <paramref name="end"/>).<br/>
-    /// The buffer is reallocated only when <paramref name="capacity"/> differs from the current one.
+    /// Discards all items.
     /// </summary>
-    /// <param name="capacity">The new capacity.</param>
-    /// <param name="start">The first integer to enqueue.</param>
-    /// <param name="end">The integer after the last one to enqueue.</param>
-    public void Reset(int capacity, int start, int end)
+    public void Clear()
     {
-        Debug.Assert(start >= 0 && start <= end && end - start <= capacity, "The range must fit in the capacity.");
-        if (this.array.Length != capacity)
-        {
-            this.array = new int[capacity];
-        }
-
-        var n = end - start;
-        for (var i = 0; i < n; i++)
-        {
-            this.array[i] = start + i;
-        }
-
         this.head = 0;
-        this.size = n;
-        this.tail = (n == capacity) ? 0 : n;
+        this.tail = 0;
+        this.size = 0;
     }
 }

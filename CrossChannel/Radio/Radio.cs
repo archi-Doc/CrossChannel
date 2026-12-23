@@ -55,14 +55,14 @@ public static class Radio
         where TService : class, IRadioService
         where TKey : notnull
     {
-        private static UnorderedMapWithLock<TKey, object>? map;
+        private static KeyedChannelMap<TKey>? map;
 
         /// <summary>
         /// Gets the keyed map, or <see langword="null"/> if no channel has been opened with the service type and the key type.
         /// </summary>
         /// <returns>The map, or <see langword="null"/>.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static UnorderedMapWithLock<TKey, object>? TryGetMap()
+        public static KeyedChannelMap<TKey>? TryGetMap()
             => Volatile.Read(ref map);
 
         /// <summary>
@@ -70,10 +70,10 @@ public static class Radio
         /// </summary>
         /// <returns>The map.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static UnorderedMapWithLock<TKey, object> GetOrAddMap()
+        public static KeyedChannelMap<TKey> GetOrAddMap()
             => Volatile.Read(ref map) ?? Initialize();
 
-        private static UnorderedMapWithLock<TKey, object> Initialize()
+        private static KeyedChannelMap<TKey> Initialize()
         {
             var value = RadioHelper.GetOrAddMap<TService, TKey>(twoTypeToMap);
             Volatile.Write(ref map, value);
@@ -82,7 +82,7 @@ public static class Radio
     }
 
     private static readonly ThreadsafeTypeKeyHashtable<Channel> typeToChannel = new();
-    private static readonly ThreadsafeTwoTypeKeyHashtable<object> twoTypeToMap = new(); // UnorderedMapWithLock<TKey, object> // object is Channel<TService>
+    private static readonly ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap = new(); // KeyedChannelMap<TKey> // Channel is Channel<TService>
 
     #endregion
 
