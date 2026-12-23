@@ -28,7 +28,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Arc.Collections" Version="2.2.0" />
     <PackageReference Include="FastExpressionCompiler" Version="6.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
     <PackageReference Include="StyleCop.Analyzers" Version="1.4.47-beta">

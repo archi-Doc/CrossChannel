@@ -43,7 +43,7 @@ A fast, interface-based Pub/Sub library for .NET 10.
 
 - **.NET 10 or later**: the package contains a `net10.0` library.
 - **A Roslyn 5.0 or later compiler**: the .NET 10 SDK (10.0.100 or later) or Visual Studio 2026 (18.0 or later). The source generator is built against Roslyn 5.0. An older compiler skips it with warning CS9057; the build still succeeds, but using a service then throws `InvalidOperationException` at runtime because no service was registered.
-- Dependencies are installed automatically: Arc.Collections, FastExpressionCompiler, and Microsoft.Extensions.DependencyInjection.Abstractions.
+- Dependencies are installed automatically: FastExpressionCompiler and Microsoft.Extensions.DependencyInjection.Abstractions.
 
 
 
@@ -312,7 +312,7 @@ public sealed class MessageView : IMessageService
 }
 ```
 
-A link to a collected receiver is removed when a send encounters it, during periodic cleanup, or before a full channel rejects a new subscription; `Count` may include it until then. `link.TryGetInstance(out var instance)` returns `false` once the receiver is collected, and `link.IsOpen` becomes `false` once the link is removed. A weak link can still be disposed explicitly.
+A link to a collected receiver is removed when a send encounters it, during periodic cleanup, or before a full channel rejects a new subscription; `Count` may include it until then. Keyed channels whose receivers have all been collected are also removed before the map of their keys grows, so weak subscriptions to ever-changing keys do not accumulate. `link.TryGetInstance(out var instance)` returns `false` once the receiver is collected, and `link.IsOpen` becomes `false` once the link is removed. A weak link can still be disposed explicitly.
 
 
 
@@ -498,7 +498,7 @@ dotnet publish -c Release -r linux-x64
 - **No receiver**: sending does nothing. `RadioResult<T>` is empty, and tasks are already completed.
 - **Order**: receivers are invoked, and results collected, in the internal link order of the channel, which is not necessarily the subscription order. Do not rely on a specific order.
 - **Exceptions**: a synchronous receiver exception stops further invocations. `void` and `RadioResult<T>` methods propagate it immediately; task-returning methods return it in a faulted task. See [Asynchronous methods](#asynchronous-methods) for faulted and canceled receiver tasks.
-- **Thread safety**: sending to a channel takes no lock, except to remove links to collected receivers. Subscription changes take the channel lock; keyed lookups and keyed subscription changes take the lock of the service/key-type map. Sending is not a snapshot: concurrent subscription changes may affect a delivery in progress. Disposing a link does not wait for calls already in progress. Receivers may be called from several sending threads at once and must synchronize their own state.
+- **Thread safety**: sending to a channel, including the lookup of a keyed one, takes no lock, except to remove links to collected receivers. Subscription changes take the channel lock; keyed ones take the lock of the service/key-type map. Sending is not a snapshot: concurrent subscription changes may affect a delivery in progress. Disposing a link does not wait for calls already in progress. Receivers may be called from several sending threads at once and must synchronize their own state.
 - **Allocations**: after initialization, the broker allocates nothing for `void` delivery, for `Task` delivery whose receiver tasks have already completed successfully, and for `RadioResult<T>` delivery that collects zero or one value, however many receivers there are. Two or more result values need a result array; for `RadioResult<T>` delivery it is first sized to the number of links and copied to a trimmed array when fewer receivers return a value. Two or more `Task<RadioResult<T>>` receivers need a task array and, unless every result is empty, a result task. Waiting for pending receiver tasks may allocate as well (`Task.WhenAll` or an aggregation task). Allocations made by the receivers are separate.
 
 

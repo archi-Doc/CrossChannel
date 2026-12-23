@@ -15,7 +15,7 @@ namespace CrossChannel;
 public class LocalRadio
 {
     private readonly ThreadsafeTypeKeyHashtable<Channel> typeToChannel = new();
-    private readonly ThreadsafeTwoTypeKeyHashtable<object> twoTypeToMap = new(); // UnorderedMapWithLock<TKey, object> // object is Channel<TService>
+    private readonly ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap = new(); // KeyedChannelMap<TKey> // Channel is Channel<TService>
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LocalRadio"/> class.

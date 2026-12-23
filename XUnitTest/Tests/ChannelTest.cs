@@ -173,6 +173,25 @@ public class ChannelTest
         channel.GetBroker().Double(3).SequenceEqual([6,]).IsTrue();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosedLinkStillReturnsItsLivingInstance(bool useWeakReference)
+    {
+        var channel = new Channel<ITestService>();
+        var service = new TestService();
+        var link = channel.Open(service, useWeakReference)!;
+        link.TryGetInstance(out var instance).IsTrue();
+        ReferenceEquals(instance, service).IsTrue();
+
+        link.Close();
+        link.IsOpen.IsFalse();
+        link.TryGetInstance(out instance).IsTrue();
+        ReferenceEquals(instance, service).IsTrue();
+        channel.GetBroker().Double(1).IsEmpty.IsTrue();
+        GC.KeepAlive(service);
+    }
+
     [Fact]
     public void DangerousGetLinks()
     {

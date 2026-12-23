@@ -1,14 +1,14 @@
 ﻿// Copyright (c) All contributors. All rights reserved. Licensed under the MIT license.
 
-using Arc.Collections;
 using CrossChannel.Internal;
 
 namespace CrossChannel;
 
 /// <summary>
 /// The keyed channel operations shared by <see cref="Radio"/> and <see cref="LocalRadio"/>.<br/>
-/// The keyed channels of a service type and a key type are held by an <see cref="UnorderedMapWithLock{TKey, TValue}"/>
-/// (key -> <see cref="Channel{TService}"/>), which is stored in a <see cref="ThreadsafeTwoTypeKeyHashtable{TValue}"/> and never removed.
+/// The keyed channels of a service type and a key type are held by a <see cref="KeyedChannelMap{TKey}"/>
+/// (key -> <see cref="Channel{TService}"/>), which is stored in a <see cref="ThreadsafeTwoTypeKeyHashtable{TValue}"/> and never removed.<br/>
+/// The two types determine the types of the map and of its channels, so they are cast without a check.
 /// </summary>
 internal static class RadioHelper
 {
@@ -20,9 +20,9 @@ internal static class RadioHelper
     /// <param name="serviceType">The type of the service.</param>
     /// <returns>The map, or <see langword="null"/> if no channel has been opened with the service type and the key type.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static UnorderedMapWithLock<TKey, object>? TryGetMap<TKey>(ThreadsafeTwoTypeKeyHashtable<object> twoTypeToMap, Type serviceType)
+    public static KeyedChannelMap<TKey>? TryGetMap<TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap, Type serviceType)
         where TKey : notnull
-        => twoTypeToMap.TryGetValue(serviceType, typeof(TKey), out var obj) ? obj as UnorderedMapWithLock<TKey, object> : null;
+        => twoTypeToMap.TryGetValue(serviceType, typeof(TKey), out var map) ? Unsafe.As<KeyedChannelMap<TKey>>(map) : null;
 
     /// <summary>
     /// Gets the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>, adding it if it does not exist.
@@ -31,33 +31,10 @@ internal static class RadioHelper
     /// <typeparam name="TKey">The type of the key.</typeparam>
     /// <param name="twoTypeToMap">The table of keyed maps.</param>
     /// <returns>The map.</returns>
-    public static UnorderedMapWithLock<TKey, object> GetOrAddMap<TService, TKey>(ThreadsafeTwoTypeKeyHashtable<object> twoTypeToMap)
+    public static KeyedChannelMap<TKey> GetOrAddMap<TService, TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap)
         where TService : class, IRadioService
         where TKey : notnull
-        => (UnorderedMapWithLock<TKey, object>)twoTypeToMap.GetOrAdd(typeof(TService), typeof(TKey), static (x, y) => new UnorderedMapWithLock<TKey, object>());
-
-    /// <summary>
-    /// Gets the channel associated with the key.<br/>
-    /// The channel is a <see cref="Channel{TService}"/> of the service type of the map, and the caller casts it (outside the lock).
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="map">The keyed map, or <see langword="null"/> if it does not exist.</param>
-    /// <param name="key">The key.</param>
-    /// <returns>The channel, or <see langword="null"/> if it is not found.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static object? GetChannel<TKey>(UnorderedMapWithLock<TKey, object>? map, TKey key)
-        where TKey : notnull
-    {
-        if (map is null)
-        {
-            return null;
-        }
-
-        using (map.LockObject.EnterScope())
-        {
-            return map.TryGetValue(key, out var channel) ? channel : null;
-        }
-    }
+        => Unsafe.As<KeyedChannelMap<TKey>>(twoTypeToMap.GetOrAdd(typeof(TService), typeof(TKey), static (x, y) => new KeyedChannelMap<TKey>()));
 
     /// <summary>
     /// Tries to get the channel associated with the key from the keyed map of <typeparamref name="TService"/> and <typeparamref name="TKey"/>.
@@ -68,11 +45,11 @@ internal static class RadioHelper
     /// <param name="key">The key.</param>
     /// <param name="channel">When this method returns, contains the channel, if it is found.</param>
     /// <returns><see langword="true"/> if the channel is found; otherwise, <see langword="false"/>.</returns>
-    public static bool TryGetChannelWithKey<TService, TKey>(UnorderedMapWithLock<TKey, object>? map, TKey key, [MaybeNullWhen(false)] out Channel<TService> channel)
+    public static bool TryGetChannelWithKey<TService, TKey>(KeyedChannelMap<TKey>? map, TKey key, [MaybeNullWhen(false)] out Channel<TService> channel)
         where TService : class, IRadioService
         where TKey : notnull
     {
-        channel = GetChannel(map, key) as Channel<TService>;
+        channel = Unsafe.As<Channel<TService>>(map?.Find(key));
         return channel is not null;
     }
 
@@ -86,11 +63,11 @@ internal static class RadioHelper
     /// <param name="channel">When this method returns, contains the channel, if it is found.</param>
     /// <returns><see langword="true"/> if the channel is found; otherwise, <see langword="false"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
-    public static bool TryGetChannelWithKey<TKey>(ThreadsafeTwoTypeKeyHashtable<object> twoTypeToMap, Type serviceType, TKey key, [MaybeNullWhen(false)] out Channel channel)
+    public static bool TryGetChannelWithKey<TKey>(ThreadsafeTwoTypeKeyHashtable<KeyedChannelMap> twoTypeToMap, Type serviceType, TKey key, [MaybeNullWhen(false)] out Channel channel)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(serviceType);
-        channel = GetChannel(TryGetMap<TKey>(twoTypeToMap, serviceType), key) as Channel;
+        channel = TryGetMap<TKey>(twoTypeToMap, serviceType)?.Find(key);
         return channel is not null;
     }
 
@@ -103,10 +80,10 @@ internal static class RadioHelper
     /// <param name="key">The key.</param>
     /// <returns>The broker.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TService SendWithKey<TService, TKey>(UnorderedMapWithLock<TKey, object>? map, TKey key)
+    public static TService SendWithKey<TService, TKey>(KeyedChannelMap<TKey>? map, TKey key)
         where TService : class, IRadioService
         where TKey : notnull
-        => ((GetChannel(map, key) as Channel<TService>) ?? RadioServiceRegistry.GetEmptyChannel<TService>()).Broker;
+        => (Unsafe.As<Channel<TService>>(map?.Find(key)) ?? RadioServiceRegistry.GetEmptyChannel<TService>()).Broker;
 
     /// <summary>
     /// Registers the instance in the channel associated with the key, creating the channel if it does not exist.<br/>
@@ -119,31 +96,24 @@ internal static class RadioHelper
     /// <param name="instance">The instance to register.</param>
     /// <param name="useWeakReference">Indicates whether to use a weak reference for the instance.</param>
     /// <returns>A link, or <see langword="null"/> if the channel is full.</returns>
-    public static Channel<TService>.Link? OpenWithKey<TService, TKey>(UnorderedMapWithLock<TKey, object> map, TKey key, TService instance, bool useWeakReference)
+    public static Channel<TService>.Link? OpenWithKey<TService, TKey>(KeyedChannelMap<TKey> map, TKey key, TService instance, bool useWeakReference)
         where TService : class, IRadioService
         where TKey : notnull
     {
+        var hash = key.GetHashCode();
         using (map.LockObject.EnterScope())
         {// A keyed channel shares this lock with the map, so the node and the link must be added in a single scope.
          // Otherwise another thread could detach the channel (by closing its last link) before the link is added.
-            Channel<TService> channel;
-            if (map.TryGetValue(key, out var obj))
+            if (map.Find(key, hash) is { } existing)
             {
-                channel = (Channel<TService>)obj;
-            }
-            else
-            {
-                channel = new Channel<TService>(map);
-                (channel.NodeIndex, _) = map.Add(key, channel);
+                return Unsafe.As<Channel<TService>>(existing).OpenInternal(instance, useWeakReference);
             }
 
+            var channel = new Channel<TService>(map);
             var link = channel.OpenInternal(instance, useWeakReference);
-            if (link is null &&
-                channel.NodeIndex != -1 &&
-                channel.Count == 0)
+            if (link is not null)
             {// Do not leave an empty channel in the map.
-                map.RemoveNode(channel.NodeIndex);
-                channel.NodeIndex = -1;
+                map.Add(key, hash, channel);
             }
 
             return link;
