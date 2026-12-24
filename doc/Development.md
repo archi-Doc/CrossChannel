@@ -77,7 +77,7 @@ dotnet run -c Release -- --filter "*H2HBenchmark*"
 
 - `--allocation-check` prints the bytes allocated per operation, without BenchmarkDotNet: `void`, completed `Task`, and `RadioResult<int>` delivery to 0, 1, and 8 receivers, and a sparse `Task<RadioResult<int>>` aggregation.
 - Other arguments go to BenchmarkDotNet's `BenchmarkSwitcher` (`--filter`, `--list flat`, and so on); without arguments, it asks which benchmark to run. The benchmarks are `AllocationBenchmark`, `AggregateAllocationBenchmark`, `FieldCopierBenchmark`, `RadioResultTest`, `H2HBenchmark` (CrossChannel versus other Pub/Sub libraries), and `CrossChannelBenchmark`.
-- BenchmarkDotNet 0.15.8, which the project references, does not recognize .NET 11 and stops with `NotImplementedException: GetRuntimeVersion not implemented for NotRecognized`. Until a stable version supports .NET 11, set its version in `Benchmark/Benchmark.csproj` to `0.16.0-preview.2` on your machine. `--allocation-check` works in any case.
+- The project references a preview version of BenchmarkDotNet, because the latest stable version (0.15.8) does not support .NET 11: it stops with `NotImplementedException: GetRuntimeVersion not implemented for NotRecognized`.
 
 `H2HBenchmark` compares CrossChannel with other Pub/Sub libraries. Each benchmark opens a link (subscribe), sends messages (publish), and disposes the link (unsubscribe). `OpenSend` sends one message to one receiver, `OpenSend8` sends eight messages to one receiver, and `OpenSend88` sends eight messages to eight receivers.
 
