@@ -9,23 +9,25 @@ using CrossChannel.Internal;
 namespace CrossChannel;
 
 /// <summary>
-/// Represents the non-generic base of <see cref="Channel{TService}"/>.
+/// The non-generic base class of <see cref="Channel{TService}"/>, for code which knows the service interface only as a <see cref="Type"/>.
 /// </summary>
+/// <remarks>
+/// It cannot be derived from outside this library.
+/// </remarks>
 public abstract class Channel
 {
     /// <summary>
-    /// The number of link changes (opens and closes) between two trim operations.
+    /// The number of subscription changes between two clean-ups of the internal link array. It is an implementation detail which applications do not need.
     /// </summary>
     public const int TrimThreshold = 32;
 
     /// <summary>
-    /// The number of trim operations between two sweeps for dead weak references.
+    /// The number of clean-ups between two removals of the links to garbage-collected receivers. It is an implementation detail which applications do not need.
     /// </summary>
     public const int WeakReferenceCheckThreshold = 32;
 
     /// <summary>
-    /// Gets the maximum number of links the channel can hold (<see cref="RadioServiceAttribute.MaxLinks"/>).<br/>
-    /// A value of 0 or less accepts no links; the shared empty channel uses 0.
+    /// Gets the maximum number of links (subscriptions) of the channel, as specified by <see cref="RadioServiceAttribute.MaxLinks"/>.
     /// </summary>
     public int MaxLinks { get; internal set; }
 
@@ -45,7 +47,7 @@ public abstract class Channel
     internal abstract int ServiceIndex { get; }
 
     /// <summary>
-    /// Gets the broker of the channel. Calling a method of the broker invokes that method on every subscribed instance.
+    /// Gets the broker of the channel. Cast it to the service interface, and call a method to send a message to every receiver.
     /// </summary>
     /// <returns>The broker, which implements the service interface.</returns>
     public abstract object GetBroker();
@@ -58,10 +60,23 @@ public abstract class Channel
 }
 
 /// <summary>
-/// Delivers messages to the instances subscribed to it.<br/>
-/// Instances subscribe with <see cref="Open(TService, bool)"/>, and messages are sent through <see cref="GetBroker"/>.
+/// Holds the receivers of a service interface and delivers messages to them.
 /// </summary>
-/// <typeparam name="TService">The type of the service.</typeparam>
+/// <typeparam name="TService">The service interface.</typeparam>
+/// <remarks>
+/// Applications normally use the channels of a radio through the <c>Open</c> and <c>Send</c> methods of <see cref="Radio"/> or <see cref="LocalRadio"/>.
+/// Create an instance only for a standalone channel, which belongs to no radio.<br/>
+/// All members are thread-safe.
+/// </remarks>
+/// <example>
+/// <code><![CDATA[
+/// var channel = new Channel<IMessageService>();
+/// using (var link = channel.Open(new MessageService())) // Subscribe.
+/// {
+///     channel.GetBroker().Message("Hello"); // Call every receiver of this channel.
+/// } // Unsubscribe.
+/// ]]></code>
+/// </example>
 public sealed class Channel<TService> : Channel, IChannel<TService>
     where TService : class, IRadioService
 {
@@ -71,9 +86,13 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     #region Link
 
     /// <summary>
-    /// Represents the registration of a single instance in a <see cref="Channel{TService}"/>.<br/>
-    /// Disposing the link unsubscribes the instance.
+    /// The subscription of one receiver, which the <c>Open</c> methods return. It is an <see cref="IDisposable"/>: dispose it to unsubscribe the receiver.
     /// </summary>
+    /// <remarks>
+    /// Keep the link as long as the receiver should get messages. If a link is lost without being disposed, the receiver stays subscribed and is kept alive
+    /// (unless it was opened with a weak reference).<br/>
+    /// The type of a field which holds a link is, for example, <c>Channel&lt;IMessageService&gt;.Link?</c>.
+    /// </remarks>
     public sealed class Link : IDisposable
     {
 #pragma warning disable SA1401 // Fields should be private
@@ -98,17 +117,18 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
         }
 
         /// <summary>
-        /// Gets a value indicating whether the link is still registered in the channel.<br/>
-        /// A weak link whose instance has been collected stays open until the channel removes it.
+        /// Gets a value indicating whether the receiver is subscribed. It is <see langword="false"/> after the link has been disposed.
         /// </summary>
+        /// <remarks>
+        /// If the receiver was opened with a weak reference and has been garbage collected, it stays <see langword="true"/> until the channel removes the link, for example during the next message.
+        /// </remarks>
         public bool IsOpen => Volatile.Read(ref this.Index) != -1;
 
         /// <summary>
-        /// Tries to get the linked instance. Fails only when the instance was held by a weak reference and has been collected.<br/>
-        /// It does not check <see cref="IsOpen"/>: a closed link still returns its instance if it is alive.
+        /// Gets the receiver, unless it was opened with a weak reference and has been garbage collected.
         /// </summary>
-        /// <param name="instance">When this method returns, contains the linked instance, if it is still alive.</param>
-        /// <returns><see langword="true"/> if the instance was retrieved; otherwise, <see langword="false"/>.</returns>
+        /// <param name="instance">When this method returns, contains the receiver, or <see langword="null"/> if it has been garbage collected.</param>
+        /// <returns><see langword="true"/> if the receiver is alive, even if the link has been disposed; otherwise, <see langword="false"/>.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetInstance([MaybeNullWhen(false)] out TService instance)
         {
@@ -124,15 +144,20 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
         }
 
         /// <summary>
-        /// Unsubscribes the instance. Equivalent to <see cref="Dispose"/> and safe to call more than once.<br/>
-        /// Closing the last link of a keyed channel removes the channel from its radio.
+        /// Unsubscribes the receiver. It is the same as <see cref="Dispose"/>.
         /// </summary>
+        /// <remarks>
+        /// It can be called repeatedly, from any thread, and also from the receiver itself while it handles a message. It does not wait for a message which another thread is delivering.
+        /// </remarks>
         public void Close()
             => this.channel.Remove(this);
 
         /// <summary>
-        /// Unsubscribes the instance. Equivalent to <see cref="Close"/> and safe to call more than once.
+        /// Unsubscribes the receiver. It is the same as <see cref="Close"/>.
         /// </summary>
+        /// <remarks>
+        /// It can be called repeatedly, from any thread, and also from the receiver itself while it handles a message. It does not wait for a message which another thread is delivering.
+        /// </remarks>
         public void Dispose()
             => this.channel.Remove(this);
     }
@@ -140,8 +165,12 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     #endregion
 
     /// <summary>
-    /// Gets the number of registered links, including weak links whose instances were collected but not yet removed.
+    /// Gets the number of links (subscriptions) of the channel.
     /// </summary>
+    /// <remarks>
+    /// A link to a garbage-collected receiver is counted until the channel removes it.<br/>
+    /// Each key of a radio has its own channel and its own count. To read it, get the channel with <see cref="LocalRadio.TryGetChannelWithKey{TService, TKey}(TKey, out Channel{TService})"/>.
+    /// </remarks>
     public int Count => Volatile.Read(ref this.count); // It may lead to inconsistent results between 'count' and 'links'.
 
     /// <inheritdoc/>
@@ -159,10 +188,9 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     private uint changeCount; // The number of opens and closes.
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="Channel{TService}"/> class.<br/>
-    /// The channel is standalone, independent of <see cref="Radio"/> and <see cref="LocalRadio"/>.
+    /// Initializes a new instance of the <see cref="Channel{TService}"/> class, which belongs to no radio.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
     public Channel()
         : this(null)
     {
@@ -178,7 +206,20 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
         this.Broker = (TService)registration.BrokerFactory(this);
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Subscribes a receiver. It gets every message which is sent through the broker of this channel, until the returned link is disposed.
+    /// </summary>
+    /// <param name="instance">The receiver.</param>
+    /// <param name="useWeakReference">
+    /// <see langword="false"/> (default): the channel keeps the receiver alive until the link is disposed.<br/>
+    /// <see langword="true"/>: the channel does not keep the receiver alive. The caller must hold a reference to it. The subscription ends after the receiver is garbage collected,
+    /// so the link does not have to be kept or disposed.
+    /// </param>
+    /// <returns>
+    /// The link. Dispose it to unsubscribe the receiver.
+    /// It is <see langword="null"/> only if the channel already has the maximum number of links (<see cref="RadioServiceAttribute.MaxLinks"/>, unlimited by default).
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="instance"/> is null.</exception>
     public Link? Open(TService instance, bool useWeakReference = false)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -189,12 +230,13 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
     }
 
     /// <summary>
-    /// Gets the shared link array and a hint of the number of links. Intended for the generated broker code.<br/>
-    /// Treat the array as read-only and read each entry with <c>Volatile.Read</c>: unused slots are <see langword="null"/>,
-    /// and links may be added or closed concurrently, so check <see cref="Link.IsOpen"/>.
-    /// CountHint is only an allocation hint, not a snapshot or an iteration limit.
+    /// Gets the internal link array. Only the generated brokers should call it.
     /// </summary>
-    /// <returns>The shared link array and an approximate link count.</returns>
+    /// <returns>The link array, which must not be modified, and an approximate number of links.</returns>
+    /// <remarks>
+    /// Other threads may change the array at any time. Read each entry with <c>Volatile.Read</c>, skip <see langword="null"/> entries, and check <see cref="Link.IsOpen"/>.
+    /// CountHint is only meant for choosing the size of a buffer. It is not a limit for the iteration.
+    /// </remarks>
     [EditorBrowsable(EditorBrowsableState.Never)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public (Link?[] Links, int CountHint) DangerousGetLinks()
@@ -206,7 +248,13 @@ public sealed class Channel<TService> : Channel, IChannel<TService>
         return (links, countHint);
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Gets the broker of the channel. Call a method of the broker to send a message to every receiver.
+    /// </summary>
+    /// <returns>The broker, which implements the service interface. It is always the same instance.</returns>
+    /// <remarks>
+    /// See <see cref="LocalRadio.Send{TService}"/> for the rules of the delivery (order, thread, and exceptions).
+    /// </remarks>
     public override TService GetBroker() => this.Broker;
 
     /// <summary>

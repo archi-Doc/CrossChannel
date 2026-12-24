@@ -8,15 +8,28 @@ using FastExpressionCompiler;
 namespace CrossChannel;
 
 /// <summary>
-/// Shallow-copies the instance fields of a class, including private, readonly, and inherited fields.
+/// Copies all instance fields from one object to another object of the same type (a shallow copy). It is a separate utility, which is not related to messages.
 /// </summary>
 /// <remarks>
-/// When the runtime supports dynamic code (JIT), the copy is performed by a delegate compiled once per type; readonly pointer
-/// and function pointer fields are copied via reflection within it, which boxes them on every copy.<br/>
-/// Under Native AOT, where no code can be emitted, an equivalent reflection-based delegate is used instead.
-/// Reference fields remain shared. Fields declared only by a runtime subtype are not copied. Both instances must be non-null.
-/// <see cref="string"/> is not supported, since its length is part of its layout. Arrays have no instance fields, so their elements are not copied.
+/// <list type="bullet">
+/// <item><description>Private, readonly, and inherited fields are copied, and also the backing fields of auto-implemented properties. No property accessor is called.</description></item>
+/// <item><description>Reference fields refer to the same objects afterwards. The objects themselves are not copied.</description></item>
+/// <item><description>Fields which are declared only in a class derived from the type argument, and the elements of arrays, are not copied. <see cref="string"/> is not supported.</description></item>
+/// <item><description>The copy method is compiled once per type and is fast. Native AOT cannot compile it at runtime, so it uses reflection there, which is slower and may allocate.</description></item>
+/// </list>
 /// </remarks>
+/// <example>
+/// <code><![CDATA[
+/// public class Settings
+/// {
+///     public int Level { get; init; }
+/// }
+///
+/// var source = new Settings { Level = 1 };
+/// var destination = new Settings();
+/// FieldCopier.Copy(ref source, ref destination); // destination.Level is 1.
+/// ]]></code>
+/// </example>
 public static class FieldCopier
 {
     /// <summary>
@@ -27,20 +40,20 @@ public static class FieldCopier
     private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
     /// <summary>
-    /// Represents a method which copies the instance fields of <paramref name="source"/> to <paramref name="destination"/>.
+    /// Copies the instance fields of <paramref name="source"/> to <paramref name="destination"/>. <see cref="GetDelegate{T}"/> returns it.
     /// </summary>
-    /// <typeparam name="T">The class type to copy.</typeparam>
-    /// <param name="source">The source instance.</param>
-    /// <param name="destination">The destination instance.</param>
+    /// <typeparam name="T">The class of the objects.</typeparam>
+    /// <param name="source">The object to copy from. It must not be null.</param>
+    /// <param name="destination">The existing object to copy to. It must not be null.</param>
     public delegate void CopyDelegate<T>(ref T source, ref T destination)
         where T : class;
 
     /// <summary>
-    /// Copies the instance fields of <paramref name="source"/> to <paramref name="destination"/>, including inherited, private, readonly, and backing fields.
+    /// Copies the instance fields of <paramref name="source"/> to <paramref name="destination"/>, including private, readonly, and inherited fields.
     /// </summary>
-    /// <typeparam name="T">The class type to copy.</typeparam>
-    /// <param name="source">The source instance; must not be null.</param>
-    /// <param name="destination">The destination instance; must not be null.</param>
+    /// <typeparam name="T">The class of the objects. Fields which are declared only in a class derived from it are not copied.</typeparam>
+    /// <param name="source">The object to copy from. It must not be null.</param>
+    /// <param name="destination">The existing object to copy to. It must not be null, and it is not replaced.</param>
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> is <see cref="string"/>.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Copy<[DynamicallyAccessedMembers(CopiedMembers)] T>(ref T source, ref T destination)
@@ -50,11 +63,10 @@ public static class FieldCopier
     }
 
     /// <summary>
-    /// Gets the cached delegate which copies the instance fields of <typeparamref name="T"/>; <see cref="Copy{T}(ref T, ref T)"/> uses the same delegate.<br/>
-    /// For <see cref="string"/>, the delegate throws <see cref="NotSupportedException"/> when invoked.
+    /// Gets the delegate which <see cref="Copy{T}(ref T, ref T)"/> uses. It is cached for each type.
     /// </summary>
-    /// <typeparam name="T">The class type to copy.</typeparam>
-    /// <returns>The copy delegate.</returns>
+    /// <typeparam name="T">The class of the objects.</typeparam>
+    /// <returns>The delegate. For <see cref="string"/>, it throws <see cref="NotSupportedException"/> when it is called.</returns>
     public static CopyDelegate<T> GetDelegate<[DynamicallyAccessedMembers(CopiedMembers)] T>()
         where T : class
         => CopyDelegateCache<T>.CopyDelegate;

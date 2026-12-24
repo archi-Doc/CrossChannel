@@ -14,6 +14,7 @@
     <Product>CrossChannel</Product>
     <Description>Fast Pub/Sub library for .NET</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/archi-Doc/CrossChannel</PackageProjectUrl>
     <RepositoryUrl>https://github.com/archi-Doc/CrossChannel</RepositoryUrl>
   </PropertyGroup>
@@ -21,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\CrossChannelGenerator\CrossChannelGenerator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="..\CrossChannelGenerator\bin\$(Configuration)\netstandard2.0\CrossChannelGenerator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="..\README.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
   
   <ItemGroup>

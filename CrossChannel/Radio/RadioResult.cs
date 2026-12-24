@@ -5,11 +5,38 @@ using System.Text;
 namespace CrossChannel;
 
 /// <summary>
-/// Holds the results of a radio message: zero or more values, collected from the receivers in order.<br/>
-/// Each receiver should return zero or one value, since a broker may keep only the first value of each receiver.
-/// Zero or one value is held without allocation.
+/// The return value of a service method. A receiver returns zero or one value, and the sender gets the values of all receivers.
 /// </summary>
-/// <typeparam name="T">The type of the result.</typeparam>
+/// <typeparam name="T">The type of the value.</typeparam>
+/// <remarks>
+/// <list type="bullet">
+/// <item><description>Receiver: return <c>new(value)</c>, or <see langword="default"/> to return no value.</description></item>
+/// <item><description><see langword="null"/> is a value too. Return it with <see cref="FromValue(T)"/>, not with <c>new(null)</c>, which does not compile or throws an exception.</description></item>
+/// <item><description>Sender: get one value with <see cref="TryGetFirst(out T)"/>, or enumerate all values (<see langword="foreach"/> or LINQ).</description></item>
+/// <item><description>The result is empty if there is no receiver, or if no receiver returned a value.</description></item>
+/// <item><description>The order of the values is not guaranteed.</description></item>
+/// <item><description>To return several values from one receiver, use a collection as <typeparamref name="T"/> (for example, <c>RadioResult&lt;int[]&gt;</c>).</description></item>
+/// </list>
+/// </remarks>
+/// <example>
+/// <code><![CDATA[
+/// // Receiver
+/// public RadioResult<int> Double(int x)
+///     => new(x * 2);
+///
+/// // Sender
+/// RadioResult<int> results = Radio.Send<ICalcService>().Double(2);
+/// if (results.TryGetFirst(out var value))
+/// {
+///     Console.WriteLine(value); // The value of one receiver.
+/// }
+///
+/// foreach (var x in results)
+/// {
+///     Console.WriteLine(x); // The value of each receiver.
+/// }
+/// ]]></code>
+/// </example>
 public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<RadioResult<T>>
 {
     // resultArray: null -> Empty, Length == 0 (Array.Empty<T>()) -> Single, Length > 1 -> Array.
@@ -20,11 +47,14 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     private readonly T[]? resultArray;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="RadioResult{T}"/> struct with a single result.<br/>
-    /// Use <see cref="FromValue(T)"/> instead when the value is <see langword="null"/>, <see langword="default"/>, or <c>[]</c>,
-    /// or when <typeparamref name="T"/> is a type that arrays convert to (e.g. <see cref="object"/>) and the value is an array.
+    /// Initializes a new instance of the <see cref="RadioResult{T}"/> struct with one value. A receiver normally uses it as <c>return new(value);</c>.
     /// </summary>
-    /// <param name="result">The single result.</param>
+    /// <param name="result">The value.</param>
+    /// <remarks>
+    /// Use <see cref="FromValue(T)"/> instead if the value is written as <see langword="null"/>, <see langword="default"/>, or <c>[]</c>,
+    /// or if it is an array and <typeparamref name="T"/> is a type which arrays convert to (for example, <see cref="object"/>).
+    /// Otherwise the call may not compile, or may use the constructor which takes an array of values (which throws an exception for <see langword="null"/>).
+    /// </remarks>
     public RadioResult(T result)
     {
         this.result = result;
@@ -32,11 +62,14 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="RadioResult{T}"/> struct with an array of results.<br/>
-    /// An empty array gives an empty result, and an array with a single element gives a single result.
+    /// Initializes a new instance of the <see cref="RadioResult{T}"/> struct with several values. An empty array gives an empty result.
     /// </summary>
-    /// <param name="results">The results. An array with two or more elements is retained without copying and must not be modified afterwards.</param>
+    /// <param name="results">The values. An array with two or more elements is not copied, so do not modify it afterwards.</param>
     /// <exception cref="ArgumentNullException"><paramref name="results"/> is null.</exception>
+    /// <remarks>
+    /// Receivers should not use it, because the sender normally gets only the first value of each receiver.
+    /// To return an array as one value, use an array type as <typeparamref name="T"/>.
+    /// </remarks>
     public RadioResult(T[] results)
     {
         ArgumentNullException.ThrowIfNull(results);
@@ -58,51 +91,55 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     }
 
     /// <summary>
-    /// Gets an empty <see cref="RadioResult{T}"/> (no receiver responded).
+    /// Gets a result without a value. It is the same as <see langword="default"/>.
     /// </summary>
     public static RadioResult<T> Empty => default;
 
     /// <summary>
-    /// Gets a value indicating whether the <see cref="RadioResult{T}"/> is empty.
+    /// Gets a value indicating whether the result has no value: there was no receiver, or no receiver returned a value.
     /// </summary>
     [MemberNotNullWhen(false, nameof(resultArray))]
     public bool IsEmpty => this.resultArray is null;
 
     /// <summary>
-    /// Gets the number of results in the <see cref="RadioResult{T}"/>.
+    /// Gets the number of values. It is the number of receivers which returned a value.
     /// </summary>
     public int Count => this.resultArray is null ? 0 : (this.resultArray.Length == 0 ? 1 : this.resultArray.Length);
 
     /// <summary>
-    /// Creates a <see cref="RadioResult{T}"/> that holds a single result, whatever the value is.<br/>
-    /// Use this method when the constructor would not bind to the single-value overload. <c>null</c>, <c>default</c>,
-    /// or <c>[]</c> can make the call ambiguous (a compile error). When <typeparamref name="T"/> is a type that arrays convert to
-    /// (e.g. <see cref="object"/>, <see cref="Array"/>, <see cref="IEnumerable"/>, or <see cref="IEnumerable{T}"/> of <see cref="object"/>),
-    /// <c>null</c>, <c>default</c>, <c>[]</c>, and arrays of a reference type convertible to <typeparamref name="T"/> (e.g. <c>string[]</c>) silently bind to the array overload: the array
-    /// elements become separate results, <c>null</c> and <c>default</c> throw <see cref="ArgumentNullException"/>, and <c>[]</c> gives an empty result.
+    /// Creates a result with one value. Unlike <c>new(value)</c>, it never treats the value as an array of values.
     /// </summary>
-    /// <param name="value">The single result.</param>
-    /// <returns>A <see cref="RadioResult{T}"/> with a single result.</returns>
+    /// <param name="value">The value.</param>
+    /// <returns>The result with one value.</returns>
+    /// <remarks>
+    /// It is needed only in these cases:
+    /// <list type="bullet">
+    /// <item><description>
+    /// The value is written as <see langword="null"/>, <see langword="default"/>, or <c>[]</c>. For example, <c>new(null)</c> does not compile for <c>RadioResult&lt;string?&gt;</c>.
+    /// </description></item>
+    /// <item><description>
+    /// The value is an array, and <typeparamref name="T"/> is a type which arrays convert to, such as <see cref="object"/>, <see cref="Array"/>, or <see cref="IEnumerable"/>.
+    /// For example, <c>new RadioResult&lt;object&gt;(new string[] { "a", "b" })</c> has two values, but <c>RadioResult&lt;object&gt;.FromValue(new string[] { "a", "b" })</c> has one.
+    /// </description></item>
+    /// </list>
+    /// </remarks>
     public static RadioResult<T> FromValue(T value)
         => new RadioResult<T>(value);
 
     /// <summary>
-    /// Creates a <see cref="RadioResult{T}"/> from an array of results.<br/>
-    /// An empty array becomes an empty result, and an array with a single element becomes a single result.
+    /// Creates a result with several values. An empty array gives an empty result.
     /// </summary>
-    /// <param name="results">The results. An array with two or more elements is retained without copying and must not be modified afterwards.</param>
-    /// <returns>A <see cref="RadioResult{T}"/> with the specified results.</returns>
+    /// <param name="results">The values. An array with two or more elements is not copied, so do not modify it afterwards.</param>
+    /// <returns>The result with the values of the array.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="results"/> is null.</exception>
     public static RadioResult<T> FromArray(T[] results)
         => new RadioResult<T>(results);
 
     /// <summary>
-    /// Tries to get the first result. This is the usual way to read the response of a single receiver.<br/>
-    /// When several receivers responded, only the first result is returned; enumerate the
-    /// <see cref="RadioResult{T}"/> to read all of them.
+    /// Gets the first value, if there is one. Use it when one receiver is expected, and enumerate the result to get the values of all receivers.
     /// </summary>
-    /// <param name="result">When this method returns, contains the first result, if there is at least one.</param>
-    /// <returns><see langword="true"/> if a result was retrieved; <see langword="false"/> if the <see cref="RadioResult{T}"/> is empty.</returns>
+    /// <param name="result">When this method returns, contains the first value, or the default value of <typeparamref name="T"/> if the result is empty.</param>
+    /// <returns><see langword="true"/> if there is a value; <see langword="false"/> if the result is empty.</returns>
     public bool TryGetFirst([MaybeNullWhen(false)] out T result)
     {
         if (this.resultArray is null)
@@ -123,9 +160,9 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     }
 
     /// <summary>
-    /// Determines whether this result and <paramref name="other"/> hold the same values in the same order, compared with <see cref="EqualityComparer{T}.Default"/>.
+    /// Determines whether two results have equal values in the same order. The values are compared with <see cref="EqualityComparer{T}.Default"/>.
     /// </summary>
-    /// <param name="other">The result to compare with.</param>
+    /// <param name="other">The other result.</param>
     /// <returns><see langword="true"/> if the results are equal; otherwise, <see langword="false"/>.</returns>
     public bool Equals(RadioResult<T> other)
     {
@@ -151,19 +188,19 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
         => obj is RadioResult<T> other && this.Equals(other);
 
     /// <summary>
-    /// Determines whether two results are equal (see <see cref="Equals(RadioResult{T})"/>).
+    /// Determines whether two results have equal values in the same order.
     /// </summary>
-    /// <param name="left">The left operand.</param>
-    /// <param name="right">The right operand.</param>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
     /// <returns><see langword="true"/> if the results are equal; otherwise, <see langword="false"/>.</returns>
     public static bool operator ==(RadioResult<T> left, RadioResult<T> right) => left.Equals(right);
 
     /// <summary>
-    /// Determines whether two results are not equal (see <see cref="Equals(RadioResult{T})"/>).
+    /// Determines whether two results have different values, or the same values in a different order.
     /// </summary>
-    /// <param name="left">The left operand.</param>
-    /// <param name="right">The right operand.</param>
-    /// <returns><see langword="true"/> if the results are not equal; otherwise, <see langword="false"/>.</returns>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
+    /// <returns><see langword="true"/> if the results are different; otherwise, <see langword="false"/>.</returns>
     public static bool operator !=(RadioResult<T> left, RadioResult<T> right) => !left.Equals(right);
 
     /// <inheritdoc/>
@@ -189,7 +226,10 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
         }
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Converts the values to text, such as <c>[1, 2]</c>. An empty result gives <c>[]</c>.
+    /// </summary>
+    /// <returns>The text.</returns>
     public override string ToString()
     {
         if (this.resultArray is null)
@@ -222,9 +262,9 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     #region Enumerator
 
     /// <summary>
-    /// Returns an enumerator which iterates over the results.
+    /// Gets an enumerator over the values, so that <see langword="foreach"/> can be used without an allocation.
     /// </summary>
-    /// <returns>An enumerator.</returns>
+    /// <returns>The enumerator.</returns>
     public Enumerator GetEnumerator() => new Enumerator(this);
 
     /// <inheritdoc/>
@@ -234,7 +274,7 @@ public readonly struct RadioResult<T> : IEnumerable, IEnumerable<T>, IEquatable<
     IEnumerator IEnumerable.GetEnumerator() => new Enumerator(this);
 
     /// <summary>
-    /// Enumerates the results in the <see cref="RadioResult{T}"/>.
+    /// Enumerates the values of a <see cref="RadioResult{T}"/>. Use <see langword="foreach"/> instead of using it directly.
     /// </summary>
     public struct Enumerator : IEnumerator<T>, IEnumerator
     {
