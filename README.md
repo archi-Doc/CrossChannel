@@ -1,204 +1,153 @@
 # CrossChannel
 
-A fast, interface-based Pub/Sub library for .NET 11.
-
 [![Nuget](https://img.shields.io/nuget/v/Arc.CrossChannel)](https://www.nuget.org/packages/Arc.CrossChannel) [![Build and Test](https://github.com/archi-Doc/CrossChannel/actions/workflows/test.yml/badge.svg)](https://github.com/archi-Doc/CrossChannel/actions/workflows/test.yml)
 
-- Messages are plain **interface methods**, so the compiler checks every call.
-- A **source generator** emits the delivery code, so sending uses no reflection and, in the common cases, allocates nothing.
-- Supports **return values**, **asynchronous** methods, and **weak references**.
-- **Keyed channels** deliver a message only to the receivers subscribed with the same key.
-- A process-wide `Radio`, independent `LocalRadio` instances, standalone channels, and **dependency injection**.
-- Thread-safe, trimming-safe, and **Native AOT** compatible.
+CrossChannel is a fast, type-safe publish/subscribe (Pub/Sub) library for .NET 11.
 
+A message is a method of a C# interface. Receivers implement the interface, and senders call it. A source generator creates the code which passes each call to all receivers.
 
-
-## Table of Contents
-
-- [Requirements](#requirements)
-- [Installation](#installation)
+- [Overview](#overview)
 - [Quick Start](#quick-start)
-- [Cheat sheet](#cheat-sheet)
-- [Features](#features)
-  - [Return values](#return-values)
-  - [Asynchronous methods](#asynchronous-methods)
-  - [Weak references](#weak-references)
-  - [Keyed channels](#keyed-channels)
-  - [Maximum number of links](#maximum-number-of-links)
-  - [LocalRadio](#localradio)
-  - [Dependency injection](#dependency-injection)
-  - [Direct channels](#direct-channels)
-  - [Field copying](#field-copying)
-  - [Native AOT](#native-aot)
-- [Behavior](#behavior)
-- [Supported declarations](#supported-declarations)
-- [Generator options](#generator-options)
-- [Diagnostics](#diagnostics)
-- [Build and test](#build-and-test)
-- [Benchmark](#benchmark)
+- [Features](#features): [Service interfaces](#service-interfaces) · [Links](#links) · [Return values](#return-values) · [Asynchronous methods](#asynchronous-methods) · [Keyed channels](#keyed-channels) · [Weak references](#weak-references) · [Maximum number of links](#maximum-number-of-links) · [LocalRadio](#localradio) · [Dependency injection](#dependency-injection) · [Standalone channels](#standalone-channels) · [FieldCopier](#fieldcopier) · [Native AOT](#native-aot)
+- [Notes](#notes): [Rules to follow](#rules-to-follow) · [Delivery](#delivery) · [Thread safety](#thread-safety) · [Troubleshooting](#troubleshooting)
+- [Other Information](#other-information): [API summary](#api-summary) · [Compile errors](#compile-errors) · [Generator options](#generator-options) · [Performance](#performance) · [Upgrading](#upgrading) · [Development](#development) · [License](#license)
 
 
 
-## Requirements
+## Overview
 
-- **.NET 11 or later**: the package contains a `net11.0` library.
-- **A Roslyn 5.12 or later compiler**: the .NET 11 SDK (11.0.100 or later) or Visual Studio 2026 (18.12 or later). The source generator is built against Roslyn 5.12. An older compiler skips it with warning CS9057; the build still succeeds, but using a service then throws `InvalidOperationException` at runtime because no service was registered.
-- The only dependency, FastExpressionCompiler, is installed automatically.
+- **Type-safe**: messages are interface methods, so the compiler checks every call.
+- **Fast**: the delivery code is generated at compile time. Sending uses no reflection, and in most cases it allocates nothing.
+- **Return values and async**: a sender can get a value from each receiver, and wait until all receivers have completed.
+- **Keys**: a message can be sent only to the receivers of a key, such as a user ID.
+- **Weak references**: a receiver can be garbage collected without unsubscribing.
+- **Scopes**: use the process-wide `Radio`, independent `LocalRadio` instances, or dependency injection.
+- **Native AOT** and trimming are supported.
 
+CrossChannel works inside one process. It calls the receivers directly, on the thread of the sender. It has no message queue, does not keep messages for later receivers, and does not switch threads.
 
+| Term | Meaning |
+| --- | --- |
+| **Service interface** | An interface which defines messages as methods. It has the `[RadioService]` attribute and derives from `IRadioService`. |
+| **Receiver** | An object which implements the service interface and gets the messages (a subscriber). |
+| **Link** | The subscription of one receiver (`Channel<TService>.Link`). `Open` returns it, and disposing it unsubscribes the receiver. |
+| **Broker** | A generated object which implements the service interface. `Send` returns it, and it passes each call to all receivers. |
+| **Channel** | The receivers of one service interface, or of one key (`Channel<TService>`). |
+| **Radio** | A set of channels: the static `Radio`, or an instance of `LocalRadio`. |
 
-## Installation
+### Requirements
 
-Install **CrossChannel** using Package Manager Console. The package includes the source generator; no separate generator package is needed.
+- .NET 11 or later
+- .NET 11 SDK (11.0.100 or later) or Visual Studio 2026 (18.12 or later)
 
-```
-Install-Package Arc.CrossChannel
-```
+### Installation
 
-Or using the .NET CLI.
-
-```
+```sh
 dotnet add package Arc.CrossChannel
 ```
 
-**Upgrading from 2.x**: several public APIs were renamed (for example `RadioClass` → `LocalRadio`, `GhostCopy` → `FieldCopier`, `TryGetSingleResult` → `TryGetFirst`). See [CrossChannel Name Changes](doc/CrossChannel%20Name%20Changes.md), and rebuild so that the generated code is regenerated.
+The package contains the library and its source generator. The namespace is `CrossChannel`. No setup code is needed.
 
 
 
 ## Quick Start
 
-**CrossChannel** implements the publish–subscribe pattern with the following elements.
-
-1. **Service interface**: an interface with the `[RadioService]` attribute that derives from `IRadioService`. It is shared by the senders and the receivers.
-
-2. **Receiver (subscriber)**: an instance which implements the interface. `Open` subscribes it to the channel of the interface and returns a link.
-
-3. **Sender (publisher)**: calls the interface methods on the broker returned by `Send`. Each call is forwarded to every receiver; methods with a return value collect one value per receiver.
-
-4. **Unsubscribe**: dispose the link (or call `Close`).
-
-The source generator creates a broker for each service interface and registers it automatically (with a module initializer), so no setup code is needed.
-
-First, define the service interface, then the receiver which implements it.
+First, define a service interface and a receiver.
 
 ```csharp
 using CrossChannel;
 
-// First, define a common interface to be used by both the receiver and the sender.
-[RadioService] // Add the RadioService attribute.
-public interface IMessageService : IRadioService
-{// The service interface must derive from IRadioService.
-    void Message(string message);
+[RadioService] // Required.
+public interface IMessageService : IRadioService // Required.
+{
+    void Message(string text);
 }
 
 public class MessageService : IMessageService
-{// The receiver implements the interface.
-    private readonly string prefix;
+{
+    private readonly string name;
 
-    public MessageService(string prefix)
-        => this.prefix = prefix;
+    public MessageService(string name)
+        => this.name = name;
 
-    public void Message(string message)
-        => Console.WriteLine(this.prefix + message);
+    public void Message(string text)
+        => Console.WriteLine($"{this.name}: {text}");
 }
 ```
 
-Then subscribe and send (for example, in `Program.cs`).
+Then subscribe the receiver and send messages.
 
 ```csharp
 using CrossChannel;
 
-// Open() subscribes the receiver and returns a link; disposing the link unsubscribes it.
-using (var link = Radio.Open<IMessageService>(new MessageService("Test: ")))
+using (var link = Radio.Open<IMessageService>(new MessageService("A"))) // Subscribe.
 {
-    // Send a message to every receiver. Output: "Test: message"
-    Radio.Send<IMessageService>().Message("message");
-}
+    Radio.Send<IMessageService>().Message("Hello"); // A: Hello
+} // Unsubscribe.
 
-// Not displayed: the receiver has unsubscribed.
-Radio.Send<IMessageService>().Message("message not received");
-
-// LocalRadio has its own, independent set of channels.
-var radio = new LocalRadio();
-using (radio.Open<IMessageService>(new MessageService("Local: ")))
-{
-    // Output: "Local: message"
-    radio.Send<IMessageService>().Message("message");
-}
+Radio.Send<IMessageService>().Message("Hello"); // Nothing happens, since there is no receiver.
 ```
 
-Dispose every link you no longer need: the radio keeps the receiver of an undisposed link alive and subscribed (a memory leak), unless the link was opened with a [weak reference](#weak-references).
-
-[QuickStart/Example.cs](QuickStart/Example.cs) is a runnable version.
-
-
-
-## Cheat sheet
+If the receiver lives longer, keep the link in a field and dispose it at the end.
 
 ```csharp
-[RadioService] // The RadioService attribute is required.
-public interface ITestService : IRadioService // The service interface must derive from IRadioService.
-{// The return type of each method must be void, Task, RadioResult<T>, or Task<RadioResult<T>>.
-
-    void Test1(); // A method without a return value.
-
-    RadioResult<int> Test2(int x); // With a return value. The number of values depends on the number of receivers, so they are wrapped in RadioResult<T>.
-
-    Task Test3(); // An asynchronous method without a return value.
-
-    Task<RadioResult<int>> Test4(); // An asynchronous method with a return value.
-}
-
-public class TestService : ITestService
+public sealed class MessageWindow : IMessageService, IDisposable
 {
-    void ITestService.Test1()
-    {// Receivers may be called from any thread, and from several threads at once, so make them thread-safe.
-    }
+    private readonly Channel<IMessageService>.Link? link;
 
-    RadioResult<int> ITestService.Test2(int x)
-    {// Wrap the return value in RadioResult<T> (return default to contribute no value).
-        return new(x * 2);
-    }
+    public MessageWindow()
+        => this.link = Radio.Open<IMessageService>(this); // Subscribe.
 
-    Task ITestService.Test3()
-    {// May be called on any thread (UI or non-UI).
-        return Task.CompletedTask;
-    }
+    public void Message(string text)
+        => Console.WriteLine($"Window: {text}");
 
-    async Task<RadioResult<int>> ITestService.Test4()
-    {
-        await Task.Delay(10);
-        return new(1);
-    }
+    public void Dispose()
+        => this.link?.Dispose(); // Unsubscribe.
 }
 ```
 
-```csharp
-var radio = new LocalRadio(); // Or use the static Radio, which has the same methods.
-
-var link = radio.Open<ITestService>(new TestService()); // Subscribe. Returns null if the channel is full (MaxLinks).
-using var keyedLink = radio.OpenWithKey<ITestService, int>(new TestService(), 1); // Subscribe to the channel of key 1.
-var receiver = new TestService(); // The caller must keep the receiver alive: a weak link ends once it is collected.
-radio.Open<ITestService>(receiver, useWeakReference: true); // Subscribe with a weak reference.
-
-radio.Send<ITestService>().Test1(); // Publish to the receivers without a key.
-radio.SendWithKey<ITestService, int>(1).Test1(); // Publish to the receivers of key 1 only.
-RadioResult<int> results = radio.Send<ITestService>().Test2(1); // One value per receiver.
-await radio.Send<ITestService>().Test3(); // Completes once every receiver's task has completed.
-var asyncResults = await radio.Send<ITestService>().Test4();
-
-var count = radio.GetChannel<ITestService>().Count; // The number of links (the keyed link is in another channel).
-link?.Dispose(); // Unsubscribe (Close() does the same). Both can be called repeatedly.
-var isOpen = link?.IsOpen; // false
-```
+To try it, run the [QuickStart](https://github.com/archi-Doc/CrossChannel/tree/main/QuickStart) project.
 
 
 
 ## Features
 
+### Service interfaces
+
+The return type of a method decides what the sender gets.
+
+| Return type | Receiver returns | Sender gets |
+| --- | --- | --- |
+| `void` | - | - |
+| `RadioResult<T>` | `new(value)`, or `default` for no value | One value per receiver |
+| `Task` | A task | A task which completes when all receivers have completed |
+| `Task<RadioResult<T>>` | A task with `new(value)` or `default` | A task with one value per receiver |
+
+- Other return types, such as `int`, `Task<int>`, and `ValueTask`, are compile errors.
+- Parameters can have any type, and are passed by value (not `ref`, `in`, or `out`).
+- Only methods are allowed: no properties, events, or generic methods. The interface itself cannot be generic.
+- The interface can be in a shared project which both the senders and the receivers reference. If it is nested in another type, the containing types must be `partial`.
+- Inherited methods and methods with a default implementation are messages too.
+- A class can implement several service interfaces. Open it once for each of them.
+
+### Links
+
+`Open` subscribes a receiver and returns a link.
+
+```csharp
+var link = Radio.Open<IMessageService>(new MessageService("A"));
+Radio.Send<IMessageService>().Message("Hello"); // A: Hello
+link?.Dispose(); // Unsubscribe. Close() is the same, and both can be called repeatedly.
+```
+
+- The radio keeps the receiver alive until the link is disposed. If you lose the link, the receiver stays in memory and keeps getting messages.
+- `Open` returns `null` only if the channel is full. By default, there is [no limit](#maximum-number-of-links).
+- If you open the same receiver twice, there are two links, and it gets each message twice.
+- `link.IsOpen` tells whether the receiver is subscribed, and `Radio.GetChannel<IMessageService>().Count` is the number of links.
+
 ### Return values
 
-A receiver returns a single value, but a sender collects one value per receiver, so the results are wrapped in `RadioResult<T>`. Receivers which return an empty result are skipped.
+A receiver returns zero or one value, and the sender gets the values of all receivers as a `RadioResult<T>`.
 
 ```csharp
 [RadioService]
@@ -210,60 +159,44 @@ public interface ICalcService : IRadioService
 public class CalcService : ICalcService
 {
     public RadioResult<int> Double(int x)
-        => new(x * 2); // Each receiver returns one value.
+        => new(x * 2); // Return default if there is no value.
 }
 ```
 
 ```csharp
-var radio = new LocalRadio();
-using (radio.Open<ICalcService>(new CalcService()))
-using (radio.Open<ICalcService>(new CalcService()))
-{
-    var result = radio.Send<ICalcService>().Double(2);
+using var link1 = Radio.Open<ICalcService>(new CalcService());
+using var link2 = Radio.Open<ICalcService>(new CalcService());
 
-    var count = result.Count; // 2
-    var isEmpty = result.IsEmpty; // false
-    var retrieved = result.TryGetFirst(out var value); // true, and value is 4.
-    foreach (var x in result) { } // Enumerates every value.
-    var text = result.ToString(); // "[4, 4]"
-}
+RadioResult<int> results = Radio.Send<ICalcService>().Double(2); // [4, 4]
 
-// With no receiver, the result is empty.
-var empty = radio.Send<ICalcService>().Double(2).IsEmpty; // true
+if (results.TryGetFirst(out var value)) { } // One value: 4
+foreach (var x in results) { } // All values: 4, 4
+var sum = results.Sum(); // LINQ: 8
+var count = results.Count; // 2
+var isEmpty = results.IsEmpty; // false. It is true if no receiver has returned a value.
 ```
 
-On the receiving side, return `new(value)` for a value, or `default` (`RadioResult<T>.Empty`) to contribute nothing. The constructor also has an array overload (`T[]`), so use `RadioResult<T>.FromValue(value)`, which always gives a single result, in these cases:
-
-- The value is `null`, `default`, or `[]`: the call is either ambiguous (a compile error) or binds to the array overload.
-- `T` is a type that arrays convert to, such as `object`, `Array`, `IEnumerable`, or `IEnumerable<object>`: an array whose elements convert to `T` by reference silently binds to the array overload. For example, with `T` = `object`, `new(new[] { "a", "b" })` gives two results (`int[]` stays a single value), `new([])` gives an empty result, and `new(null)` throws `ArgumentNullException`.
-
-When `T` is itself an array type (for example `byte[]`), `new(array)` already gives a single result.
-
-`FromArray` and the array constructor turn an empty array into an empty result and keep arrays with two or more elements without copying; do not modify such an array afterwards, especially while the result is used as a dictionary key. Equality (`Equals`, `==`, `!=`) compares the values in order, and `GetHashCode` is consistent with it. `foreach` on a `RadioResult<T>` uses a struct enumerator; enumerating through `IEnumerable<T>` (for example with LINQ) boxes it.
-
-Receivers should return zero or one value. Synchronous delivery and multi-receiver asynchronous aggregation take only the first value of each receiver; a single asynchronous receiver's task is passed through with its entire result.
-
-
+- `null` is a value too, and is different from no value (`default`). Write `RadioResult<T>.FromValue(null)`, not `new(null)`, which does not compile or throws an exception. Do the same for an empty collection expression (`[]`).
+- To return several values from one receiver, use a collection as `T`, for example `RadioResult<int[]>`.
+- If `T` is a type such as `object`, return an array with `RadioResult<T>.FromValue(array)`. With `new(array)`, the sender may get only the first element.
 
 ### Asynchronous methods
 
-`Task` and `Task<RadioResult<T>>` are supported. `ValueTask`, `ValueTask<T>`, and `Task<T>` with a `T` other than `RadioResult<…>` are rejected (CCG003).
-
 ```csharp
 [RadioService]
-public interface IAsyncService : IRadioService
+public interface IFileService : IRadioService
 {
-    Task Save();
+    Task SaveAsync(CancellationToken cancellationToken);
 
-    Task<RadioResult<int>> Load();
+    Task<RadioResult<int>> CountAsync();
 }
 
-public class AsyncService : IAsyncService
+public class FileService : IFileService
 {
-    public async Task Save()
-        => await Task.Delay(10);
+    public async Task SaveAsync(CancellationToken cancellationToken)
+        => await Task.Delay(10, cancellationToken);
 
-    public async Task<RadioResult<int>> Load()
+    public async Task<RadioResult<int>> CountAsync()
     {
         await Task.Delay(10);
         return new(1);
@@ -272,383 +205,341 @@ public class AsyncService : IAsyncService
 ```
 
 ```csharp
-var radio = new LocalRadio();
-using var link1 = radio.Open<IAsyncService>(new AsyncService());
-using var link2 = radio.Open<IAsyncService>(new AsyncService());
+using var link1 = Radio.Open<IFileService>(new FileService());
+using var link2 = Radio.Open<IFileService>(new FileService());
 
-await radio.Send<IAsyncService>().Save(); // Completes once every receiver's task has completed.
-var results = await radio.Send<IAsyncService>().Load(); // One value per responding receiver: [1, 1]
+await Radio.Send<IFileService>().SaveAsync(CancellationToken.None); // Wait for all receivers.
+RadioResult<int> results = await Radio.Send<IFileService>().CountAsync(); // [1, 1]
 ```
 
-The broker invokes the receivers one after another without awaiting them. Each receiver runs synchronously until its first incomplete `await`, then the next receiver is invoked, so their asynchronous parts overlap. The returned task completes once every receiver task has completed:
-
-- With no receiver, it is a cached, already completed task. For `Task`, receiver tasks which already completed successfully are skipped, so this also applies when every receiver task has already completed successfully.
-- When only one receiver task remains, that task is returned as is, including the entire result.
-- For `Task<RadioResult<T>>` with several receivers, the result is built synchronously when every receiver task has already completed successfully (no `Task.WhenAll`, no async state machine).
-
-Exceptions and cancellation:
-
-- `Task`: the broker returns `Task.WhenAll` of the remaining receiver tasks; it holds the exceptions of every faulted receiver in completion order, or is canceled if none faulted but one was canceled.
-- `Task<RadioResult<T>>`: the returned task holds the exceptions of every faulted receiver in receiver order; if none faulted but one was canceled, it is canceled.
-- `await` rethrows only the first exception; read `task.Exception.InnerExceptions` for all of them.
-- A receiver which throws before returning its task stops the delivery: the remaining receivers are not invoked, the exception is returned in a faulted task, and tasks already started are not awaited.
-
-Nullable return types (`Task?`, `Task<RadioResult<T>>?`) are supported. A receiver which returns `null` counts as completed with no result; the broker itself never returns `null`.
-
-
-
-### Weak references
-
-Open a link with `useWeakReference: true` to let the receiver be garbage collected without disposing its link. Something else, such as the owner of a view, must keep the receiver alive while it should receive messages. Collection timing is nondeterministic.
-
-```csharp
-public sealed class MessageView : IMessageService
-{// The owner of the view (e.g. a window) keeps it alive; the radio does not.
-    public MessageView()
-        => Radio.Open<IMessageService>(this, useWeakReference: true); // No need to keep or dispose the link.
-
-    public void Message(string message)
-        => Console.WriteLine("View: " + message);
-}
-```
-
-A link to a collected receiver is removed when a send encounters it, during periodic cleanup, or before a full channel rejects a new subscription; `Count` may include it until then. Keyed channels whose receivers have all been collected are also removed before the map of their keys grows, so weak subscriptions to ever-changing keys do not accumulate. `link.TryGetInstance(out var instance)` returns `false` once the receiver is collected, and `link.IsOpen` becomes `false` once the link is removed. A weak link can still be disposed explicitly.
-
-
+- The receivers are started one after another, and then run at the same time. Each one runs on the thread of the sender until its first incomplete `await`, and then continues like any other `async` method.
+- `await` throws the first exception. To get the exceptions of all receivers, keep the task and read `task.Exception.InnerExceptions`.
+- If no receiver has failed but one was canceled, the task is canceled.
 
 ### Keyed channels
 
+`OpenWithKey` and `SendWithKey` deliver messages only between the same keys.
+
 ```csharp
-// Subscribe to the channel of key 1.
-using (Radio.OpenWithKey<IMessageService, int>(new MessageService("Key: "), 1))
+using (Radio.OpenWithKey<IMessageService, int>(new MessageService("User 1"), 1)) // Subscribe with the key 1.
 {
-    Radio.SendWithKey<IMessageService, int>(0).Message("0"); // Not received (no channel for key 0).
-    Radio.SendWithKey<IMessageService, int>(1).Message("1"); // "Key: 1"
-    Radio.SendWithKey<IMessageService, long>(1L).Message("1L"); // Not received: the key type differs.
-    Radio.Send<IMessageService>().Message("no key"); // Not received: keyed and non-keyed channels are independent.
+    Radio.SendWithKey<IMessageService, int>(1).Message("Hello"); // User 1: Hello
+    Radio.SendWithKey<IMessageService, int>(2).Message("Hello"); // Not received: another key.
+    Radio.SendWithKey<IMessageService, long>(1).Message("Hello"); // Not received: another key type.
+    Radio.Send<IMessageService>().Message("Hello"); // Not received: no key.
 }
 ```
 
-- Each key has its own channel. It is created by the first `OpenWithKey` and discarded once its last link is closed, so keys which come and go (a connection id, for example) do not accumulate.
-- Keyed and non-keyed channels are independent: `Send` does not reach receivers opened with `OpenWithKey`, and `SendWithKey` does not reach receivers opened with `Open`.
-- The key type is part of the lookup: `1`, `1L`, and `"1"` address different channels.
-- `SendWithKey` for a key without a channel returns a shared broker which does nothing (results are empty).
-- Keys must be non-null (`OpenWithKey` throws `ArgumentNullException` for a null instance or key) and keep stable `Equals`/`GetHashCode` while subscribed.
-- `TryGetChannelWithKey<TService, TKey>(key, out channel)` and `TryGetChannelWithKey<TKey>(serviceType, key, out channel)` find an existing keyed channel; the latter throws `ArgumentNullException` for a null `serviceType`. Subscribe only through `OpenWithKey`: a channel found this way may already be discarded, and links opened on it directly are then unreachable by `SendWithKey`.
-- A broker returned by `SendWithKey` stays bound to its channel. Once that channel is discarded, call `SendWithKey` again to reach a new channel for the same key.
+- A key can be of any type with stable `Equals` and `GetHashCode`, for example `int`, `string`, `Guid`, or a record. It must not be `null`.
+- Messages with and without a key are separate. To get both, open the receiver twice: once with `Open` and once with `OpenWithKey`.
+- Call `SendWithKey` for each message, and do not keep the broker. The channel of a key is removed when its last link is closed, so unused keys take no memory.
+- To get the number of links of a key, write `Radio.TryGetChannelWithKey<IMessageService, int>(1, out var channel) ? channel.Count : 0`.
 
+### Weak references
 
+With `useWeakReference: true`, the radio does not keep the receiver alive.
+
+```csharp
+public class MessageView : IMessageService
+{
+    public MessageView()
+        => Radio.Open<IMessageService>(this, useWeakReference: true); // The link does not have to be disposed.
+
+    public void Message(string text)
+        => Console.WriteLine($"View: {text}");
+}
+```
+
+- Something else must hold a reference to the receiver, for example the window which shows the view. Otherwise the receiver can disappear at any time.
+- The receiver gets messages until it is actually garbage collected. To stop it earlier, dispose the link.
 
 ### Maximum number of links
 
-`MaxLinks` limits how many links one channel can hold; each key has its own count. When the limit is reached, `Open` first removes links to collected receivers, then returns `null` if the channel is still full. A nonpositive limit accepts no subscriptions. The default is `int.MaxValue`.
+`MaxLinks` limits the number of links of a channel. When the channel is full, `Open` returns `null`. Each key has its own limit.
 
 ```csharp
-[RadioService(MaxLinks = 1)]
-public interface ISingleService : IRadioService
+[RadioService(MaxLinks = 1)] // Only one receiver at a time.
+public interface IDialogService : IRadioService
 {
-    void Message(string message);
-}
-
-public class SingleService : ISingleService
-{
-    public void Message(string message)
-        => Console.WriteLine(message);
+    Task<RadioResult<bool>> ConfirmAsync(string question);
 }
 ```
-
-```csharp
-var radio = new LocalRadio();
-using var link = radio.Open<ISingleService>(new SingleService()); // A link.
-var link2 = radio.Open<ISingleService>(new SingleService()); // null: the channel is full.
-```
-
-
 
 ### LocalRadio
 
-The static `Radio` is the fastest, but its channels are shared by the whole process. Create a `LocalRadio` when independent sets of channels are needed (per window, per test, per tenant). It has the same methods as `Radio`.
+`Radio` is shared by the whole process. `LocalRadio` has the same methods, but each instance has its own receivers. Use it, for example, for each window or each unit test.
 
 ```csharp
 var radio = new LocalRadio();
-using (radio.Open<IMessageService>(new MessageService("Local: ")))
+using (radio.Open<IMessageService>(new MessageService("Local")))
 {
-    radio.Send<IMessageService>().Message("message"); // Only the receivers of this radio get it.
+    radio.Send<IMessageService>().Message("Hello"); // Local: Hello
+    Radio.Send<IMessageService>().Message("Hello"); // Not received: another radio.
 }
 ```
 
-
-
 ### Dependency injection
 
-`AddCrossChannel` registers the radio services in an `IServiceCollection`. Building the provider needs the `Microsoft.Extensions.DependencyInjection` package; CrossChannel itself uses only the abstractions, which are part of .NET 11.
+`AddCrossChannel` adds the following singletons to an `IServiceCollection`, for every service interface.
+
+| Type | Purpose |
+| --- | --- |
+| `IChannel<TService>` | Subscribe receivers with `Open`. |
+| `ISender<TService>` | Send messages with `Send` and `SendWithKey`. |
+| `TService` (the service interface) | The broker. Call it to send messages without a key. |
+| `LocalRadio` | The radio which the other types use. Call it for everything else, such as `OpenWithKey`. |
+
+A complete example (a console app also needs the package `Microsoft.Extensions.DependencyInjection`):
 
 ```csharp
 using CrossChannel;
 using Microsoft.Extensions.DependencyInjection;
 
 var services = new ServiceCollection();
-services.AddCrossChannel(); // Pass false to use the static Radio instead of a LocalRadio singleton.
-var provider = services.BuildServiceProvider();
+services.AddCrossChannel();
+services.AddSingleton<MessageLogger>();
+services.AddSingleton<Greeter>();
+using var provider = services.BuildServiceProvider();
 
-// IChannel<TService>: the subscribing side.
-var channel = provider.GetRequiredService<IChannel<ITestService>>();
-using var link = channel.Open(new TestService());
+provider.GetRequiredService<MessageLogger>(); // Create the receiver, which subscribes itself.
+provider.GetRequiredService<Greeter>().Greet(); // Logger: Hello
 
-// ISender<TService>: the sending side.
-var sender = provider.GetRequiredService<ISender<ITestService>>();
-sender.Send().Test1();
-sender.SendWithKey(1).Test1(); // The channel of key 1.
-
-// The service interface itself resolves to the broker, so a class can simply depend on ITestService.
-var testService = provider.GetRequiredService<ITestService>();
-testService.Test1();
-```
-
-- Every registration is a singleton. `IChannel<TService>` is registered for each service; the service interface (resolved to the broker) and `ISender<TService>` are registered as well, unless the service opts out (see below).
-- With `useLocalRadio: true` (the default), everything goes through a `LocalRadio` singleton, which can also be resolved; each service provider gets its own. With `false`, everything goes through the static `Radio`.
-- Existing registrations are kept (`TryAdd`): a `LocalRadio` registered earlier is used, and an implementation of a service interface registered earlier takes precedence over the broker. Calling `AddCrossChannel` again adds only the missing services. The first call decides the radio; mixing `true` and `false` is not supported.
-- Only the services registered in `RadioServiceRegistry` at the time of the call are added. A library's services are registered when the library is first used; if `AddCrossChannel` may run earlier, call `RuntimeHelpers.RunModuleConstructor(typeof(ILibraryService).Module.ModuleHandle)` first.
-- The container disposes the singletons it created. For a service which derives from `IDisposable`, that includes the broker once it has been resolved, and disposing the broker calls `Dispose` on every receiver; opt such services out of the broker registration.
-
-```csharp
-[RadioService(AutoRegisterServiceAndSender = false)] // Only IChannel<IManualService> is registered.
-public interface IManualService : IRadioService
+public sealed class MessageLogger : IMessageService, IDisposable
 {
-    void Message(string message);
+    private readonly Channel<IMessageService>.Link? link;
+
+    public MessageLogger(IChannel<IMessageService> channel)
+        => this.link = channel.Open(this);
+
+    public void Message(string text)
+        => Console.WriteLine($"Logger: {text}");
+
+    public void Dispose()
+        => this.link?.Dispose();
+}
+
+public class Greeter
+{
+    private readonly ISender<IMessageService> sender;
+
+    public Greeter(ISender<IMessageService> sender)
+        => this.sender = sender;
+
+    public void Greet()
+        => this.sender.Send().Message("Hello");
 }
 ```
 
+- Receivers are not subscribed automatically. Something must create the receiver, and `Open` must be called.
+- Do not register a receiver as its service interface (`AddSingleton<IMessageService, MessageService>()`), because it replaces the broker. Register it as its own class.
+- `AddCrossChannel(false)` uses the static `Radio` instead of a `LocalRadio` singleton.
+- `AddCrossChannel` keeps existing registrations, for example a `LocalRadio` which you have added before.
+- `[RadioService(AutoRegisterServiceAndSender = false)]` registers only `IChannel<TService>`. Use it if the service interface derives from `IDisposable`. Otherwise the container disposes the broker, and the broker calls `Dispose` of every receiver.
+- Service interfaces of another assembly are added only if that assembly has already been used. If one is missing, call `RuntimeHelpers.RunModuleConstructor(typeof(ILibraryService).Module.ModuleHandle)` before `AddCrossChannel`.
 
+### Standalone channels
 
-### Direct channels
-
-Use `new Channel<TService>()` for a standalone channel which is independent of `Radio` and `LocalRadio`. `Channel<TService>` implements `IChannel<TService>`.
+A `Channel<TService>` can be used without a radio.
 
 ```csharp
-var channel = new Channel<IMessageService>(); // Independent of Radio and LocalRadio.
-using var link = channel.Open(new MessageService("Direct: "));
-channel.GetBroker().Message("message"); // "Direct: message"
+var channel = new Channel<IMessageService>();
+using var link = channel.Open(new MessageService("Direct"));
+channel.GetBroker().Message("Hello"); // Direct: Hello
 ```
 
-`Count` reports the registered links and `MaxLinks` comes from the service attribute. Dispose each returned link to unsubscribe; `Close` is equivalent and both can be called repeatedly.
+### FieldCopier
 
-Other APIs for advanced use:
-
-- `GetChannel(Type)` on `Radio` and `LocalRadio` returns the same channel as `GetChannel<TService>()` as a non-generic `Channel`, whose `GetBroker()` returns `object`.
-- `RadioServiceRegistry` lists the registered services (`Registrations`, `GetRegistration<TService>()`, `GetRegistration(Type)`). Each `RadioServiceRegistration` exposes the generated factories and the attribute options.
-- `RadioServiceRegistry.GetEmptyChannel<TService>()` returns the shared channel which accepts no subscriptions; its broker is the one `SendWithKey` returns for a missing key.
-- `Channel<TService>.DangerousGetLinks()` and `RadioTask` exist for the generated code and are hidden from IntelliSense.
-
-
-
-### Field copying
-
-`FieldCopier.Copy<T>(ref source, ref destination)` copies the instance fields declared by `T` and its base types, including private, readonly, and auto-property backing fields.
+`FieldCopier` is a separate utility. It copies all instance fields from one object to another object of the same class, including private, readonly, and inherited fields.
 
 ```csharp
 public class Settings
 {
-    private readonly int level;
-
-    public Settings(string name, int level)
-    {
-        this.Name = name;
-        this.level = level;
-    }
-
-    public string Name { get; } // Get-only: its readonly backing field is copied as well.
-
-    public int Level => this.level;
+    public int Level { get; init; }
 }
 ```
 
 ```csharp
-var source = new Settings("A", 1);
-var destination = new Settings("B", 2);
-FieldCopier.Copy(ref source, ref destination); // destination: Name "A", Level 1
+var source = new Settings { Level = 1 };
+var destination = new Settings();
+FieldCopier.Copy(ref source, ref destination); // destination.Level is 1.
 ```
 
-- The copy is shallow: reference fields keep referring to the same objects. Properties are not invoked, and fields declared only by a runtime subtype of `T` are not copied. Arrays have no instance fields, so their elements are not copied.
-- Pass existing, non-null instances. `string` is not supported (its length is part of its layout) and throws `NotSupportedException`.
-- `FieldCopier.GetDelegate<T>()` returns the cached `CopyDelegate<T>` which `Copy<T>` uses.
-- When dynamic code is available, the delegate is compiled once per type and copies without allocating. Readonly pointer and function pointer fields are the exception: they are copied through reflection inside the delegate, which boxes them on each copy.
-- Under Native AOT, a reflection-based delegate is used instead; it may box value-type fields.
-- `T` is annotated with `[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.AllFields)]` for trimming. Generic wrappers around these methods must propagate the annotation to their type parameter.
-
-
+- It is a shallow copy: both objects share the objects which the fields refer to. The elements of arrays are not copied.
+- It copies the fields of the type argument and its base classes. If the variables have the type of a base class, the fields of the derived class are not copied.
+- Both objects must exist. `string` is not supported.
+- Under Native AOT it uses reflection, which is slower. A generic method which calls it must have `[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.AllFields)]` on its type parameter, or the trimmer reports a warning.
 
 ### Native AOT
 
-CrossChannel is compatible with **Native AOT** and trimming. The library is built with `IsAotCompatible` (trimming and AOT analyzers enabled) and produces no trimming or AOT warnings. The delivery code is emitted by the source generator, not by reflection or `Reflection.Emit`, so everything works unchanged, including keyed channels, `ISender<TService>`, and the `AddCrossChannel` registrations.
-
-Set `<PublishAot>true</PublishAot>` in the application's project file and publish for a runtime identifier:
-
-```
-dotnet publish -c Release -r linux-x64
-```
-
-`FieldCopier` uses its reflection-based delegate under Native AOT (see [Field copying](#field-copying)).
+All features work with Native AOT and trimming, without any setting other than `<PublishAot>true</PublishAot>` in your project.
 
 
 
-## Behavior
+## Notes
 
-- **Registration**: the generated module initializer registers the services of an assembly when the assembly is first used (for the application, before `Main`). Using an unregistered service through `GetChannel`, `Open`, `OpenWithKey`, `Send`, `SendWithKey`, `new Channel<TService>()`, `GetRegistration`, or `GetEmptyChannel` throws `InvalidOperationException`; `TryGetChannelWithKey` returns `false`. Failed lookups are not cached, so a service registered later still works.
-- **No receiver**: sending does nothing. `RadioResult<T>` is empty, and tasks are already completed.
-- **Order**: receivers are invoked, and results collected, in the internal link order of the channel, which is not necessarily the subscription order. Do not rely on a specific order.
-- **Exceptions**: a synchronous receiver exception stops further invocations. `void` and `RadioResult<T>` methods propagate it immediately; task-returning methods return it in a faulted task. See [Asynchronous methods](#asynchronous-methods) for faulted and canceled receiver tasks.
-- **Thread safety**: sending to a channel, including the lookup of a keyed one, takes no lock, except to remove links to collected receivers. Subscription changes take the channel lock; keyed ones take the lock of the service/key-type map. Sending is not a snapshot: concurrent subscription changes may affect a delivery in progress. Disposing a link does not wait for calls already in progress. Receivers may be called from several sending threads at once and must synchronize their own state.
-- **Allocations**: after initialization, the broker allocates nothing for `void` delivery, for `Task` delivery whose receiver tasks have already completed successfully, and for `RadioResult<T>` delivery that collects zero or one value, however many receivers there are. Two or more result values need a result array; for `RadioResult<T>` delivery it is first sized to the number of links and copied to a trimmed array when fewer receivers return a value. Two or more `Task<RadioResult<T>>` receivers need a task array and, unless every result is empty, a result task. Waiting for pending receiver tasks may allocate as well (`Task.WhenAll` or an aggregation task). Allocations made by the receivers are separate.
+### Rules to follow
+
+1. Always write the service interface as the type argument: `Radio.Open<IMessageService>(receiver)`. `Radio.Open(new MessageService("A"))` compiles, but it throws `InvalidOperationException`, because the compiler infers the class `MessageService`.
+2. Dispose every link, or use a weak reference.
+3. Subscribe and send with the same radio, the same service interface, and the same key type. A message sent through a base interface does not reach the receivers of a derived interface.
+4. Do not keep the broker of `SendWithKey`. The broker of `Send` can be kept.
+5. Do not rely on the order of the receivers.
+6. Make the receivers thread-safe if messages are sent from several threads.
+7. Switch to the UI thread in the receiver if it updates the UI and messages are sent from another thread.
+8. Do not implement a `void` method as `async void`: the sender cannot wait for it, and its exception can end the process. Let the method of the service interface return `Task`.
+
+### Delivery
+
+- **Timing**: `void` and `RadioResult<T>` methods return after all receivers have been called. A message reaches only the receivers which are subscribed at that moment.
+- **No receiver**: nothing happens. A `RadioResult<T>` is empty, and a task is already completed.
+- **Exceptions**: if a receiver throws an exception, the sender gets it, and the remaining receivers are not called. If the method returns a task, the exception is in this task, which fails at once without waiting for the receivers which have already started.
+- **Exceptions of `async` receivers**: an `async` method does not throw but returns a failed task. So all receivers are called, and the task of the sender fails when all of them have completed.
+- **Changes during a delivery**: a receiver can subscribe, unsubscribe, and send messages while it handles a message. A receiver which unsubscribes before its turn is not called. A receiver which subscribes may or may not get the current message.
+
+### Thread safety
+
+- Radios, channels, and links can be used from any thread.
+- Sending does not take a lock, so several threads can call the same receiver at the same time.
+- Disposing a link does not wait for a message which another thread is delivering. The receiver may still be called for a short time.
+
+### Troubleshooting
+
+**`InvalidOperationException`: "The radio service ... has not been registered"**
+
+- The type in the message is a class: write the service interface as the type argument.
+- The interface has no `[RadioService]`. The compiler does not report this.
+- The build shows the warning CS9057: the compiler is too old for the source generator. Update the SDK or Visual Studio.
+
+**A receiver gets no messages**
+
+- The sender uses a different radio, service interface, key, or type of the key.
+- The link has been disposed, or the receiver was opened with a weak reference and has been garbage collected.
+- `Open` returned `null` because of `MaxLinks`.
+- With dependency injection, the receiver has not been created.
+
+**With dependency injection, a message reaches only one receiver**
+
+- A receiver is registered as its service interface, and replaces the broker.
 
 
 
-## Supported declarations
+## Other Information
 
-- **Service interface**: an interface with `[RadioService]` that derives from `IRadioService`, directly or through a base interface. It may be `partial`, and it may be nested in classes, structs, or interfaces; every containing type must be `partial` (CCG001). Generic interfaces and generic containing types (CCG004), and file-local (`file`) interfaces and containing types (CCG005), are not supported.
-- **Return types**: `void`, `Task`, `RadioResult<T>`, `Task<RadioResult<T>>`, and the nullable `Task?` and `Task<RadioResult<T>>?`. `T` may be any type argument except `dynamic`, including delegates (`RadioResult<Action>`), tuples, arrays, and nullable reference types. Any other return type, such as `ValueTask`, `Task<int>`, a delegate, or `dynamic`, reports CCG003.
-- **Parameters**: by-value parameters, including `dynamic`, nullable, and (in unsafe code) pointer and function pointer ones. `ref`, `in`, `out`, and `ref readonly` parameters report CCG004.
-- **Members**: the broker implements every abstract or virtual (default) instance method of the service and of its base interfaces, including methods inherited from `System` interfaces such as `IProgress<T>` and `IDisposable`. It skips private, sealed, and non-abstract static methods, and protected or private protected methods with a body. An explicit implementation of a base interface method in the service is skipped too, but the base method itself is brokered. Properties, indexers, events, generic methods, `ref` returns, static abstract members, and protected or private protected abstract methods report CCG004.
-- **Names**: the generated code qualifies every name with `global::` and keeps nullable annotations, so it works next to user types or namespaces named `System`, `CrossChannel`, `Channel`, and so on. Escaped keywords (`@event`), namespaces which differ only in case, and attribute aliases are supported.
-- **Obsolete**: services, methods, and types marked `[Obsolete]` (with any `DiagnosticId`, even with `error: true`) produce no diagnostics in the generated code.
-- **Generated members**: the generated root class and its module initializer are `internal`. For a nested service, the generator adds an `internal` `__Initialize__` method and a private broker class to the containing type.
-
-
-
-## Generator options
-
-Place `[CrossChannelGeneratorOptions]` on any interface of the project to configure the generator. Only the first one found takes effect.
+### API summary
 
 ```csharp
-[CrossChannelGeneratorOptions(GenerateToFile = true)]
-internal interface IGeneratorOptions
+// The static class Radio and the class LocalRadio have the same methods.
+Channel<TService>.Link? Open<TService>(TService instance, bool useWeakReference = false);
+Channel<TService>.Link? OpenWithKey<TService, TKey>(TService instance, TKey key, bool useWeakReference = false);
+TService Send<TService>();
+TService SendWithKey<TService, TKey>(TKey key); // If no receiver has the key, sending does nothing.
+Channel<TService> GetChannel<TService>();
+Channel GetChannel(Type serviceType);
+bool TryGetChannelWithKey<TService, TKey>(TKey key, out Channel<TService> channel);
+bool TryGetChannelWithKey<TKey>(Type serviceType, TKey key, out Channel channel);
+
+public sealed class Channel<TService> : Channel, IChannel<TService>
 {
+    public Channel(); // A standalone channel.
+    public int Count { get; } // The number of links.
+    public int MaxLinks { get; }
+    public Link? Open(TService instance, bool useWeakReference = false);
+    public TService GetBroker();
+
+    public sealed class Link : IDisposable
+    {
+        public bool IsOpen { get; }
+        public bool TryGetInstance(out TService instance); // false if the receiver has been garbage collected.
+        public void Close(); // The same as Dispose().
+        public void Dispose();
+    }
+}
+
+public readonly struct RadioResult<T> : IEnumerable<T>, IEquatable<RadioResult<T>>
+{
+    public RadioResult(T result);
+    public RadioResult(T[] results);
+    public static RadioResult<T> Empty { get; } // The same as default.
+    public static RadioResult<T> FromValue(T value);
+    public static RadioResult<T> FromArray(T[] results);
+    public bool IsEmpty { get; }
+    public int Count { get; }
+    public bool TryGetFirst(out T result);
+}
+
+public interface IChannel<TService>
+{
+    Channel<TService>.Link? Open(TService instance, bool useWeakReference = false);
+}
+
+public interface ISender<TService>
+{
+    TService Send();
+    TService SendWithKey<TKey>(TKey key);
+}
+
+// Extension method of IServiceCollection
+IServiceCollection AddCrossChannel(bool useLocalRadio = true);
+
+// Attribute of a service interface (default values)
+[RadioService(MaxLinks = int.MaxValue, AutoRegisterServiceAndSender = true)]
+
+public static class FieldCopier
+{
+    public static void Copy<T>(ref T source, ref T destination) where T : class;
+    public static CopyDelegate<T> GetDelegate<T>() where T : class;
 }
 ```
 
-- `GenerateToFile = true` writes `gen.CrossChannel.<namespace>.cs` files to a `Generated` folder beside the annotated file instead of adding the source to the compilation in memory. If the folder does not exist, the source is added in memory. Written files are compiled only by the next build, and excluding them (for example with `<Compile Remove="Generated\*" />`) leaves the services unregistered. To inspect the output without changing compilation, prefer the standard `EmitCompilerGeneratedFiles` property.
-- `AttachDebugger` is reserved and has no effect.
+`TService` is always a service interface, and `TKey` can be any type. `Open` and `OpenWithKey` throw `ArgumentNullException` for a null argument. The methods of a radio throw `InvalidOperationException` if `TService` is not a registered service interface, except `TryGetChannelWithKey`, which returns `false`.
 
+`RadioServiceRegistry`, `RadioServiceRegistration`, `RadioTask`, and `Channel<TService>.DangerousGetLinks` are public only for the generated code.
 
+### Compile errors
 
-## Diagnostics
+| ID | Cause |
+| --- | --- |
+| CCG001 | A type which contains a service interface is not `partial`. |
+| CCG002 | An interface with `[RadioService]` does not derive from `IRadioService`. |
+| CCG003 | The return type of a method is not `void`, `Task`, `RadioResult<T>`, or `Task<RadioResult<T>>` (the tasks can be nullable), or `T` is `dynamic`. |
+| CCG004 | An unsupported declaration: a generic interface or containing type, a property, an event, a generic method, a static abstract member, a protected abstract method, a `ref` return, or a `ref`, `in`, `out`, or `ref readonly` parameter. |
+| CCG005 | A service interface, or a type which contains it, is file-local (`file`). |
 
-All diagnostics are errors.
+### Generator options
 
-| Id     | Description                                                  |
-| ------ | ------------------------------------------------------------ |
-| CCG001 | A type containing a service interface is not `partial`.     |
-| CCG002 | An interface with the `RadioService` attribute does not derive from `IRadioService`. |
-| CCG003 | A method's return type is not `void`, `Task`, `RadioResult<T>`, or `Task<RadioResult<T>>` (nullable `Task?` and `Task<RadioResult<T>>?` are allowed), or `T` is `dynamic`. |
-| CCG004 | Unsupported declaration: a generic service interface or containing type; a property, indexer, or event; a generic method; a static abstract member; a protected or private protected abstract method; a `ref` return; or a `ref`, `in`, `out`, or `ref readonly` parameter. |
-| CCG005 | A service interface, or a type containing it, is file-local (`file`). |
+To look at the generated code, run `dotnet build --no-incremental -p:EmitCompilerGeneratedFiles=true` and see the folder `obj/<configuration>/net11.0/generated`.
 
+`[CrossChannelGeneratorOptions(GenerateToFile = true)]` on any interface writes the generated code to the folder `Generated` beside its source file, if that folder exists. Then the files must be compiled as a part of the project, and they are up to date only from the next build. Most projects do not need this option.
 
+### Performance
 
-## Build and test
+Time and allocated memory to subscribe, send the messages, and unsubscribe:
 
-```sh
-dotnet build CrossChannel.slnx -c Release -warnaserror
-dotnet test --solution CrossChannel.slnx -c Release --no-build
-```
+| Library | 1 receiver, 1 message | 1 receiver, 8 messages | 8 receivers, 8 messages |
+| --- | --- | --- | --- |
+| CrossChannel `Radio` | 29 ns, 48 B | 31 ns, 48 B | 276 ns, 384 B |
+| CrossChannel `LocalRadio` | 29 ns, 48 B | 31 ns, 48 B | 271 ns, 384 B |
+| [MessagePipe](https://github.com/Cysharp/MessagePipe) 2.0.0 | 60 ns, 56 B | 72 ns, 56 B | 582 ns, 448 B |
+| [PubSub](https://github.com/upta/pubsub) 4.0.2 | 167 ns, 424 B | 444 ns, 1376 B | 2984 ns, 3840 B |
 
-The .NET 11 SDK is required. `global.json` selects the Microsoft.Testing.Platform runner, so `dotnet test` takes `--solution` or `--project`. `XUnitTest` covers delivery, subscription lifetimes, keyed channels, concurrency, DI, and field copying. `GeneratorTest` runs the generator with Roslyn, checks the diagnostics for invalid declarations, and checks that the generated code compiles without warnings.
+Measured with CrossChannel 3.5.0 (its code is the same as 3.6.0), .NET 11.0.1, and a Core i9-13900K.
 
-The test projects are executables, so collect coverage by running them under `dotnet-coverage` after building:
+- A subscription allocates the link (48 bytes), and a weak reference if you use one. The first subscription of a key also allocates its channel.
+- Sending allocates nothing for `void` methods, for `Task` methods if all receivers complete synchronously, and for `RadioResult<T>` methods if at most one receiver returns a value. Two or more values need an array.
 
-```sh
-dotnet tool install --global dotnet-coverage
-dotnet-coverage collect -f cobertura -o TestResults/runtime.cobertura.xml dotnet XUnitTest/bin/Release/net11.0/XUnitTest.dll
-dotnet-coverage collect -f cobertura -o TestResults/generator.cobertura.xml dotnet GeneratorTest/bin/Release/net11.0/GeneratorTest.dll
-```
+### Upgrading
 
-In the runtime report, read the `CrossChannel` package; in the generator report, the `CrossChannelGenerator` package. Native AOT itself is checked only by `AotTest` below.
+Rebuild your project after updating the package, so that the generated code matches the library.
 
-`AotTest` is a smoke test which exercises the radios, keyed channels, DI (including struct keys and the registration opt-out), synchronous and asynchronous delivery, and field copying from a Native AOT binary. To run it on Windows (with the [Native AOT prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/#prerequisites) installed):
+Several public names changed in version 3.0, for example `RadioClass` to `LocalRadio`, and `TryGetSingleResult` to `TryGetFirst`. See [CrossChannel Name Changes](https://github.com/archi-Doc/CrossChannel/blob/main/doc/CrossChannel%20Name%20Changes.md) for the full list.
 
-```powershell
-dotnet publish AotTest/AotTest.csproj -c Release -r win-x64 -warnaserror
-./AotTest/bin/Release/net11.0/win-x64/publish/AotTest.exe --require-no-dynamic-code
-```
+### Development
 
-`AotTest` sets `PublishAot` in its project file, so the setting does not propagate to the `netstandard2.0` source generator project. Without a native linker, the trimming and the reflection fallback can be checked on CoreCLR instead (this does not replace the Native AOT run):
+See [Development](https://github.com/archi-Doc/CrossChannel/blob/main/doc/Development.md) for building, testing, the generated code, and all benchmark results.
 
-```powershell
-dotnet publish AotTest/AotTest.csproj -c Release -r win-x64 -p:PublishAot=false -p:DynamicCodeSupport=false --self-contained true -o artifacts/trimmed-reflection -warnaserror
-./artifacts/trimmed-reflection/AotTest.exe --require-no-dynamic-code
-```
+### License
 
-On every push to `main`, CI builds, runs the tests, and publishes and runs `AotTest` on Windows and Linux.
-
-
-
-## Benchmark
-
-Run the benchmarks from the `Benchmark` directory:
-
-```sh
-dotnet run -c Release -- --allocation-check
-dotnet run -c Release -- --filter "*AllocationBenchmark*"
-dotnet run -c Release -- --filter "*H2HBenchmark*"
-```
-
-- `--allocation-check` prints the bytes allocated per operation, without BenchmarkDotNet: `void`, completed `Task`, and `RadioResult<int>` delivery to 0, 1, and 8 receivers, and a sparse `Task<RadioResult<int>>` aggregation.
-- Other arguments go to BenchmarkDotNet's `BenchmarkSwitcher` (`--filter`, `--list flat`, and so on); without arguments, it asks which benchmark to run. The benchmarks are `AllocationBenchmark`, `AggregateAllocationBenchmark`, `FieldCopierBenchmark`, `RadioResultTest`, `H2HBenchmark` (CrossChannel versus other Pub/Sub libraries), and `CrossChannelBenchmark`.
-
-### Historical results
-
-The following results were measured with earlier versions of CrossChannel and are kept for reference only. They are not measurements of the current implementation; runtime, hardware, and package versions affect the results, so re-run the benchmarks before comparing.
-
-**Comparison with other Pub/Sub libraries** ([H2HBenchmark](/Benchmark/Benchmarks/H2HBenchmark.cs)): each benchmark opens a link (subscribe), sends messages (publish), and disposes the link (unsubscribe). `OpenSend8` sends eight messages to one receiver; `OpenSend88` sends eight messages to eight receivers.
-
-CC: [archi-Doc/CrossChannel](https://github.com/archi-Doc/CrossChannel) (static `Radio`)
-
-CC2: [archi-Doc/CrossChannel](https://github.com/archi-Doc/CrossChannel) (`LocalRadio`, slightly slower than the static `Radio`, but still very fast)
-
-MP: [Cysharp/MessagePipe](https://github.com/Cysharp/MessagePipe) (these rows also include resolving the publisher and subscriber from DI on each operation; the current benchmark resolves them once)
-
-PS: [upta/pubsub](https://github.com/upta/pubsub)
-
-| Method         |        Mean |     Error |    StdDev |      Median |   Gen0 | Allocated |
-| -------------- | ----------: | --------: | --------: | ----------: | -----: | --------: |
-| CC_OpenSend    |    29.57 ns |  0.502 ns |  0.751 ns |    29.21 ns | 0.0025 |      48 B |
-| CC_OpenSend8   |    34.50 ns |  0.876 ns |  1.283 ns |    34.24 ns | 0.0025 |      48 B |
-| CC_OpenSend88  |   279.59 ns |  3.614 ns |  5.184 ns |   281.12 ns | 0.0200 |     384 B |
-| CC2_OpenSend   |    29.70 ns |  0.203 ns |  0.304 ns |    29.68 ns | 0.0025 |      48 B |
-| CC2_OpenSend8  |    56.28 ns |  0.227 ns |  0.333 ns |    56.21 ns | 0.0025 |      48 B |
-| CC2_OpenSend88 |   346.41 ns |  1.120 ns |  1.676 ns |   346.32 ns | 0.0200 |     384 B |
-| MP_OpenSend    |    65.33 ns |  0.121 ns |  0.174 ns |    65.34 ns | 0.0029 |      56 B |
-| MP_OpenSend8   |    67.14 ns |  0.125 ns |  0.175 ns |    67.13 ns | 0.0029 |      56 B |
-| MP_OpenSend88  |   595.81 ns | 14.852 ns | 22.230 ns |   596.29 ns | 0.0229 |     448 B |
-| PS_OpenSend    |   154.14 ns |  3.246 ns |  4.859 ns |   153.97 ns | 0.0229 |     432 B |
-| PS_OpenSend8   |   382.60 ns | 14.223 ns | 21.288 ns |   369.83 ns | 0.0734 |    1384 B |
-| PS_OpenSend88  | 2,756.65 ns | 49.612 ns | 72.721 ns | 2,788.00 ns | 0.2060 |    3904 B |
-
-**CrossChannel operations** ([CrossChannelBenchmark](/Benchmark/Benchmarks/CrossChannelBenchmark.cs)): the `Class_` rows use `LocalRadio` (formerly `RadioClass`). The `Class_` and `OpenSend8_Key` benchmarks are currently commented out in the benchmark code.
-
-- `Radio` is the fastest since it caches channels in static generic types.
-- `LocalRadio` looks channels up in a lock-free table indexed by the service type, which is a bit slower than static caching, but still fast enough.
-- Keyed channels are slightly slower.
-- Weak subscriptions allocate a weak-reference object in addition to their link.
-
-| Method               |       Mean |      Error |     StdDev |   Gen0 | Allocated |
-| -------------------- | ---------: | ---------: | ---------: | -----: | --------: |
-| Send                 |   1.916 ns |  0.0200 ns |  0.0287 ns |      - |         - |
-| OpenSend             |  39.654 ns |  0.3066 ns |  0.4494 ns | 0.0038 |      48 B |
-| OpenSend8            |  54.575 ns |  0.3954 ns |  0.5796 ns | 0.0038 |      48 B |
-| OpenSend_Weak        | 134.302 ns |  7.7571 ns | 11.3703 ns | 0.0057 |      72 B |
-| OpenSend8_Weak       | 139.289 ns |  3.1632 ns |  4.5366 ns | 0.0057 |      72 B |
-| SendKey              |   8.722 ns |  0.1016 ns |  0.1520 ns |      - |         - |
-| OpenSend_Key         | 124.375 ns |  4.7073 ns |  6.5990 ns | 0.0241 |     304 B |
-| OpenSend8_Key        | 287.545 ns |  9.2775 ns | 13.8862 ns | 0.0238 |     304 B |
-| Class_Send           |   8.061 ns |  0.4541 ns |  0.6656 ns |      - |         - |
-| Class_OpenSend       |  47.849 ns |  2.0198 ns |  2.9606 ns | 0.0038 |      48 B |
-| Class_OpenSend8      |  82.368 ns |  0.6213 ns |  0.8911 ns | 0.0038 |      48 B |
-| Class_OpenSend_Weak  | 156.877 ns |  8.0446 ns | 11.5373 ns | 0.0057 |      72 B |
-| Class_OpenSend8_Weak | 217.078 ns | 17.0128 ns | 23.8496 ns | 0.0057 |      72 B |
-| Class_SendKey        |   9.470 ns |  0.2608 ns |  0.3823 ns |      - |         - |
-| Class_OpenSend_Key   | 126.246 ns |  2.0165 ns |  2.8920 ns | 0.0241 |     304 B |
-| Class_OpenSend8_Key  | 285.156 ns |  8.0497 ns | 11.5447 ns | 0.0238 |     304 B |
+[MIT](https://github.com/archi-Doc/CrossChannel/blob/main/LICENSE). The licenses of the included software are in [LICENSE.Full.md](https://github.com/archi-Doc/CrossChannel/blob/main/LICENSE.Full.md).
 
 
 

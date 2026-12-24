@@ -6,26 +6,59 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace CrossChannel;
 
 /// <summary>
-/// Provides the dependency injection integration of CrossChannel.
+/// Adds CrossChannel to dependency injection (<see cref="IServiceCollection"/>).
 /// </summary>
 public static class CrossChannelServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the radio services present in <see cref="RadioServiceRegistry"/> at the time of the call; services registered later are not added.<br/>
-    /// <see cref="IChannel{TService}"/> is registered for each service, and unless the service opts out with
-    /// <see cref="RadioServiceAttribute.AutoRegisterServiceAndSender"/>, the service interface (resolved to
-    /// its broker) and <see cref="ISender{TService}"/> are registered as well. All of them are singletons.<br/>
-    /// Existing registrations are kept: a <see cref="LocalRadio"/> registered beforehand is used, a service interface registered beforehand
-    /// keeps its own implementation instead of the broker, and calling this method again only adds the missing services. The first call decides the radio, so calls with different
-    /// <paramref name="useLocalRadio"/> values are not supported.
+    /// Registers the types which receive and send messages, for every service interface.
     /// </summary>
-    /// <param name="services">The service collection to add the services to.</param>
+    /// <param name="services">The service collection.</param>
     /// <param name="useLocalRadio">
-    /// <see langword="true"/> to add a <see cref="LocalRadio"/> singleton (unless one is registered) and route the registrations through it;
-    /// <see langword="false"/> to route them through the static <see cref="Radio"/>.
+    /// <see langword="true"/> (default): the messages go through a <see cref="LocalRadio"/> singleton, so each service provider has its own receivers.<br/>
+    /// <see langword="false"/>: the messages go through the static <see cref="Radio"/>.
     /// </param>
     /// <returns>The service collection, so that calls can be chained.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/> is null.</exception>
+    /// <remarks>
+    /// The following singletons are registered:
+    /// <list type="bullet">
+    /// <item><description><see cref="IChannel{TService}"/>: subscribes receivers.</description></item>
+    /// <item><description><see cref="ISender{TService}"/>: sends messages, with or without a key.</description></item>
+    /// <item><description>The service interface itself: the broker, which sends messages without a key.</description></item>
+    /// <item><description><see cref="LocalRadio"/>: the radio which the other types use, only if <paramref name="useLocalRadio"/> is <see langword="true"/>. Call it to subscribe with a key.</description></item>
+    /// </list>
+    /// If <see cref="RadioServiceAttribute.AutoRegisterServiceAndSender"/> of a service interface is <see langword="false"/>, only its <see cref="IChannel{TService}"/> is registered.<br/>
+    /// Rules:
+    /// <list type="bullet">
+    /// <item><description>
+    /// Receivers are not subscribed automatically. A receiver must be created, and it (or its owner) must call <see cref="IChannel{TService}.Open(TService, bool)"/>.
+    /// </description></item>
+    /// <item><description>
+    /// Do not register a receiver as its service interface (<c>AddSingleton&lt;IMessageService, MessageService&gt;()</c>), because it replaces the broker.
+    /// Register it as its own class (<c>AddSingleton&lt;MessageService&gt;()</c>).
+    /// </description></item>
+    /// <item><description>
+    /// Existing registrations are kept, so a <see cref="LocalRadio"/> which was added before is used. Calling this method again adds only what is missing; use the same <paramref name="useLocalRadio"/>.
+    /// </description></item>
+    /// <item><description>
+    /// Service interfaces of another assembly are found only if that assembly has already been used.
+    /// If it may not have been, call <c>RuntimeHelpers.RunModuleConstructor(typeof(ILibraryService).Module.ModuleHandle)</c> first.
+    /// </description></item>
+    /// </list>
+    /// </remarks>
+    /// <example>
+    /// <code><![CDATA[
+    /// var services = new ServiceCollection();
+    /// services.AddCrossChannel();
+    /// services.AddSingleton<MessageLogger>(); // A receiver which subscribes itself in its constructor (see IChannel<TService>).
+    /// var provider = services.BuildServiceProvider();
+    ///
+    /// provider.GetRequiredService<MessageLogger>(); // Create the receiver.
+    /// provider.GetRequiredService<ISender<IMessageService>>().Send().Message("Hello");
+    /// provider.GetRequiredService<IMessageService>().Message("Hello"); // The same.
+    /// ]]></code>
+    /// </example>
     public static IServiceCollection AddCrossChannel(this IServiceCollection services, bool useLocalRadio = true)
     {
         ArgumentNullException.ThrowIfNull(services);

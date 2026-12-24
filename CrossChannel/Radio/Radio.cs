@@ -15,10 +15,37 @@ using CrossChannel.Internal;
 namespace CrossChannel;
 
 /// <summary>
-/// The process-wide radio: instances subscribe to a service interface with <see cref="Open{TService}(TService, bool)"/>
-/// and messages are sent through <see cref="Send{TService}"/>.<br/>
-/// Use <see cref="LocalRadio"/> when several independent radios are needed.
+/// The process-wide radio. Subscribe receivers with <see cref="Open{TService}(TService, bool)"/>, and send messages to them with <see cref="Send{TService}"/>.
 /// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item><description>The type argument <c>TService</c> is always the service interface (see <see cref="RadioServiceAttribute"/>), never the class of the receiver.</description></item>
+/// <item><description>A message is delivered directly, on the thread of the sender, to the receivers which are subscribed at that moment. Nothing is queued or stored for later receivers.</description></item>
+/// <item><description>The radio keeps a receiver alive until its link is disposed. Dispose every link which is no longer needed.</description></item>
+/// <item><description>All members are thread-safe.</description></item>
+/// </list>
+/// Use <see cref="LocalRadio"/>, which has the same methods, if independent sets of receivers are needed (for example, for each window or each unit test).
+/// </remarks>
+/// <example>
+/// <code><![CDATA[
+/// [RadioService]
+/// public interface IMessageService : IRadioService
+/// {
+///     void Message(string text);
+/// }
+///
+/// public class MessageService : IMessageService
+/// {
+///     public void Message(string text)
+///         => Console.WriteLine(text);
+/// }
+///
+/// using (var link = Radio.Open<IMessageService>(new MessageService())) // Subscribe.
+/// {
+///     Radio.Send<IMessageService>().Message("Hello"); // Call every receiver.
+/// } // Unsubscribe.
+/// ]]></code>
+/// </example>
 public static class Radio
 {// CrossChannel by Romeo
     #region Cache
@@ -84,68 +111,78 @@ public static class Radio
     #endregion
 
     /// <summary>
-    /// Gets the channel for the specified service type.
+    /// Gets the channel of a service interface, for example to read the number of subscriptions (<see cref="Channel{TService}.Count"/>). It is created on first use.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <returns>The channel for the specified service type.</returns>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <typeparam name="TService">The service interface.</typeparam>
+    /// <returns>The channel of the receivers which are subscribed without a key. It is always the same instance.</returns>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Channel<TService> GetChannel<TService>()
         where TService : class, IRadioService
         => ChannelCache<TService>.Channel;
 
     /// <summary>
-    /// Gets the channel for the specified service type.
+    /// Gets the channel of a service interface which is known only at runtime.
     /// </summary>
-    /// <param name="serviceType">The type of the service.</param>
-    /// <returns>The channel for the specified service type.</returns>
+    /// <param name="serviceType">The service interface.</param>
+    /// <returns>The same instance as <see cref="GetChannel{TService}"/> returns.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="serviceType"/> is not a registered service interface.</exception>
     public static Channel GetChannel(Type serviceType)
         => SharedRadio.GetChannel(serviceType);
 
     /// <summary>
-    /// Tries to get the keyed channel for the specified service type and key. No channel is created.<br/>
-    /// A keyed channel is removed when its last link is closed, and a link opened on a removed channel is never reached by
-    /// <see cref="SendWithKey{TService, TKey}(TKey)"/>; subscribe with <see cref="OpenWithKey{TService, TKey}(TService, TKey, bool)"/> instead.
+    /// Gets the channel of a key if it exists, for example to read the number of subscriptions. It does not create a channel.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
+    /// <typeparam name="TService">The service interface.</typeparam>
+    /// <typeparam name="TKey">The type of the key. It must be the type which was used to subscribe.</typeparam>
     /// <param name="key">The key.</param>
-    /// <param name="channel">When this method returns, contains the channel, if found; otherwise, <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> if the channel exists; otherwise, <see langword="false"/> (including when the service type is not registered).</returns>
+    /// <param name="channel">When this method returns, contains the channel, or <see langword="null"/> if it does not exist.</param>
+    /// <returns><see langword="true"/> if the channel exists; otherwise, <see langword="false"/> (also if <typeparamref name="TService"/> is not a registered service interface).</returns>
+    /// <remarks>
+    /// The channel of a key exists only while it has a link. Do not subscribe with the <c>Open</c> method of the returned channel: if the channel has been removed in the meantime,
+    /// <see cref="SendWithKey{TService, TKey}(TKey)"/> does not reach it. Use <see cref="OpenWithKey{TService, TKey}(TService, TKey, bool)"/> instead.
+    /// </remarks>
     public static bool TryGetChannelWithKey<TService, TKey>(TKey key, [MaybeNullWhen(false)] out Channel<TService> channel)
         where TService : class, IRadioService
         where TKey : notnull
         => RadioHelper.TryGetChannelWithKey(KeyedMapCache<TService, TKey>.TryGetMap(), key, out channel);
 
     /// <summary>
-    /// Tries to get the keyed channel for the specified service type and key. No channel is created.<br/>
-    /// A keyed channel is removed when its last link is closed, and a link opened on a removed channel is never reached by
-    /// <see cref="SendWithKey{TService, TKey}(TKey)"/>; subscribe with <see cref="OpenWithKey{TService, TKey}(TService, TKey, bool)"/> instead.
+    /// Gets the channel of a key if it exists, for a service interface which is known only at runtime. It does not create a channel.
     /// </summary>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="serviceType">The type of the service.</param>
+    /// <typeparam name="TKey">The type of the key. It must be the type which was used to subscribe.</typeparam>
+    /// <param name="serviceType">The service interface.</param>
     /// <param name="key">The key.</param>
-    /// <param name="channel">When this method returns, contains the channel, if found; otherwise, <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> if the channel exists; otherwise, <see langword="false"/> (including when the service type is not registered).</returns>
+    /// <param name="channel">When this method returns, contains the channel, or <see langword="null"/> if it does not exist.</param>
+    /// <returns><see langword="true"/> if the channel exists; otherwise, <see langword="false"/> (also if <paramref name="serviceType"/> is not a registered service interface).</returns>
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
     public static bool TryGetChannelWithKey<TKey>(Type serviceType, TKey key, [MaybeNullWhen(false)] out Channel channel)
         where TKey : notnull
         => SharedRadio.TryGetChannelWithKey(serviceType, key, out channel);
 
     /// <summary>
-    /// Subscribes the instance to the channel of the specified service type.
+    /// Subscribes a receiver to the messages of a service interface. It gets every message sent with <see cref="Send{TService}"/>, until the returned link is disposed.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <param name="instance">The instance which receives the messages.</param>
+    /// <typeparam name="TService">
+    /// The service interface. Always write it, as in <c>Radio.Open&lt;IMessageService&gt;(new MessageService())</c>.
+    /// Without it, the compiler infers the class <c>MessageService</c>, and this method throws <see cref="InvalidOperationException"/>.
+    /// </typeparam>
+    /// <param name="instance">The receiver.</param>
     /// <param name="useWeakReference">
-    /// <see langword="true"/> to hold the instance with a weak reference, so that the link is closed
-    /// during sending or subscription cleanup after the instance is collected.
+    /// <see langword="false"/> (default): the radio keeps the receiver alive until the link is disposed.<br/>
+    /// <see langword="true"/>: the radio does not keep the receiver alive. The caller must hold a reference to it. The subscription ends after the receiver is garbage collected,
+    /// so the link does not have to be kept or disposed.
     /// </param>
-    /// <returns>A link which unsubscribes the instance when disposed, or <see langword="null"/> if the channel is full (see <see cref="RadioServiceAttribute.MaxLinks"/>).</returns>
+    /// <returns>
+    /// The link. Dispose it to unsubscribe the receiver.
+    /// It is <see langword="null"/> only if the channel already has the maximum number of links (<see cref="RadioServiceAttribute.MaxLinks"/>, unlimited by default).
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="instance"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
+    /// <remarks>
+    /// Each call creates a new link, so a receiver which is opened twice gets each message twice.
+    /// </remarks>
     public static Channel<TService>.Link? Open<TService>(TService instance, bool useWeakReference = false)
         where TService : class, IRadioService
     {
@@ -154,20 +191,39 @@ public static class Radio
     }
 
     /// <summary>
-    /// Subscribes the instance to the keyed channel of the specified service type and key.<br/>
-    /// The keyed channel is created on the first subscription and removed when its last link is closed.
+    /// Subscribes a receiver to the messages of a key. It gets every message sent with <see cref="SendWithKey{TService, TKey}(TKey)"/> and the same key, until the returned link is disposed.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
-    /// <param name="instance">The instance which receives the messages.</param>
-    /// <param name="key">The key.</param>
+    /// <typeparam name="TService">
+    /// The service interface. Always write both type arguments, as in <c>Radio.OpenWithKey&lt;IMessageService, int&gt;(new MessageService(), 1)</c>.
+    /// Without them, the compiler infers the class <c>MessageService</c>, and this method throws <see cref="InvalidOperationException"/>.
+    /// </typeparam>
+    /// <typeparam name="TKey">The type of the key. It is a part of the key: the <see cref="int"/> key 1 and the <see cref="long"/> key 1 are different.</typeparam>
+    /// <param name="instance">The receiver.</param>
+    /// <param name="key">The key. Its <see cref="object.Equals(object?)"/> and <see cref="object.GetHashCode"/> must not change while the receiver is subscribed.</param>
     /// <param name="useWeakReference">
-    /// <see langword="true"/> to hold the instance with a weak reference, so that the link is closed
-    /// during sending or subscription cleanup after the instance is collected.
+    /// <see langword="false"/> (default): the radio keeps the receiver alive until the link is disposed.<br/>
+    /// <see langword="true"/>: the radio does not keep the receiver alive. The caller must hold a reference to it. The subscription ends after the receiver is garbage collected,
+    /// so the link does not have to be kept or disposed.
     /// </param>
-    /// <returns>A link which unsubscribes the instance when disposed, or <see langword="null"/> if the channel is full (see <see cref="RadioServiceAttribute.MaxLinks"/>).</returns>
+    /// <returns>
+    /// The link. Dispose it to unsubscribe the receiver.
+    /// It is <see langword="null"/> only if the channel of the key already has the maximum number of links (<see cref="RadioServiceAttribute.MaxLinks"/>, unlimited by default).
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="instance"/> or <paramref name="key"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
+    /// <remarks>
+    /// The receiver does not get the messages sent with <see cref="Send{TService}"/>. The channel of a key is created with its first link and removed with its last link.
+    /// </remarks>
+    /// <example>
+    /// <code><![CDATA[
+    /// using (var link = Radio.OpenWithKey<IMessageService, int>(new MessageService(), 1))
+    /// {
+    ///     Radio.SendWithKey<IMessageService, int>(1).Message("Hello"); // Received.
+    ///     Radio.SendWithKey<IMessageService, int>(2).Message("Hello"); // Not received: another key.
+    ///     Radio.Send<IMessageService>().Message("Hello"); // Not received: no key.
+    /// }
+    /// ]]></code>
+    /// </example>
     public static Channel<TService>.Link? OpenWithKey<TService, TKey>(TService instance, TKey key, bool useWeakReference = false)
         where TService : class, IRadioService
         where TKey : notnull
@@ -178,12 +234,32 @@ public static class Radio
     }
 
     /// <summary>
-    /// Gets the broker of the channel of the specified service type.<br/>
-    /// Calling a method of the broker invokes that method on every subscribed instance.
+    /// Gets the broker of a service interface. Call a method of the broker to send a message to every receiver which is subscribed without a key.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <returns>The broker.</returns>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <typeparam name="TService">The service interface.</typeparam>
+    /// <returns>The broker, which implements the service interface. It is always the same instance, so it can be kept.</returns>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item><description>
+    /// The receivers are called one after another on the current thread, before the method of the broker returns. Their order is not guaranteed.
+    /// An <see langword="async"/> receiver runs on this thread until its first incomplete <see langword="await"/>, and then continues like any other <see langword="async"/> method.
+    /// </description></item>
+    /// <item><description>
+    /// The task of an asynchronous method completes when the tasks of all receivers have completed.
+    /// If receivers fail, <see langword="await"/> throws the first exception, and <see cref="Task.Exception"/> has the exceptions of all receivers.
+    /// </description></item>
+    /// <item><description>Without a receiver, nothing happens: a <see cref="RadioResult{T}"/> is empty, and a task is already completed.</description></item>
+    /// <item><description>
+    /// If a receiver throws an exception, the sender gets it, and the remaining receivers are not called.
+    /// If the method returns a task, the exception is in this task, which fails at once without waiting for the receivers which have already started.
+    /// </description></item>
+    /// <item><description>
+    /// An <see langword="async"/> receiver does not throw but returns a failed task, so all receivers are called.
+    /// Do not implement a <see langword="void"/> method as <c>async void</c>, because the sender cannot get its exceptions.
+    /// </description></item>
+    /// </list>
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TService Send<TService>()
         where TService : class, IRadioService
@@ -192,15 +268,17 @@ public static class Radio
     }
 
     /// <summary>
-    /// Gets the broker of the keyed channel of the specified service type and key.<br/>
-    /// Calling a method of the broker invokes that method on every instance subscribed with the key.
-    /// The broker is bound to the channel found at call time; call this method again instead of caching the broker.
+    /// Gets the broker of a key. Call a method of the broker to send a message to every receiver which is subscribed with the same key (<see cref="OpenWithKey{TService, TKey}(TService, TKey, bool)"/>).
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
-    /// <typeparam name="TKey">The type of the key.</typeparam>
+    /// <typeparam name="TService">The service interface.</typeparam>
+    /// <typeparam name="TKey">The type of the key. It must be the type which was used to subscribe: the <see cref="int"/> key 1 and the <see cref="long"/> key 1 are different.</typeparam>
     /// <param name="key">The key.</param>
-    /// <returns>The broker, or the broker of the shared empty channel (sending does nothing) if no channel exists for the key.</returns>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <returns>The broker, which implements the service interface. If no receiver is subscribed with the key, sending does nothing.</returns>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
+    /// <remarks>
+    /// Do not keep the broker. Call this method for each message, because the channel of a key is removed when its last link is closed.<br/>
+    /// The rules of the delivery (order, thread, and exceptions) are the same as for <see cref="Send{TService}"/>.
+    /// </remarks>
     public static TService SendWithKey<TService, TKey>(TKey key)
         where TService : class, IRadioService
         where TKey : notnull

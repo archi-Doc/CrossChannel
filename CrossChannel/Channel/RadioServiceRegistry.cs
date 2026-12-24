@@ -5,9 +5,11 @@ using System.Threading;
 namespace CrossChannel;
 
 /// <summary>
-/// Holds the <see cref="RadioServiceRegistration"/> of every radio service in the process.<br/>
-/// Generated module initializers add services as their modules initialize.
+/// Holds the registration of every service interface in the process. The generated code fills it, so applications normally do not need it.
 /// </summary>
+/// <remarks>
+/// The service interfaces of an assembly are registered when code of that assembly is first used. Those of the application are registered before <c>Main</c> runs.
+/// </remarks>
 public static class RadioServiceRegistry
 {
     // A hashtable with linear probing, which is lock-free for readers and locked for writers. Registrations are never removed.
@@ -49,16 +51,16 @@ public static class RadioServiceRegistry
     }
 
     /// <summary>
-    /// Gets a snapshot of the registrations currently in the process.
+    /// Gets all registrations at this moment, as a read-only copy.
     /// </summary>
     public static ICollection<RadioServiceRegistration> Registrations
         => Array.AsReadOnly(Volatile.Read(ref table).OfType<RadioServiceRegistration>().ToArray());
 
     /// <summary>
-    /// Registers a radio service. Called by the generated module initializer.
+    /// Registers a service interface. The generated code calls it.
     /// </summary>
-    /// <param name="registration">The registration to add.</param>
-    /// <returns><see langword="true"/> if it was added; <see langword="false"/> if the service type is already registered.</returns>
+    /// <param name="registration">The registration.</param>
+    /// <returns><see langword="true"/> if it was added; <see langword="false"/> if the service interface is already registered.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="registration"/> is null.</exception>
     public static bool Register(RadioServiceRegistration registration)
     {
@@ -101,11 +103,11 @@ public static class RadioServiceRegistry
     }
 
     /// <summary>
-    /// Gets the registration of the specified service.
+    /// Gets the registration of a service interface.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
+    /// <typeparam name="TService">The service interface.</typeparam>
     /// <returns>The registration.</returns>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static RadioServiceRegistration GetRegistration<TService>()
         where TService : class, IRadioService
@@ -114,22 +116,21 @@ public static class RadioServiceRegistry
     }
 
     /// <summary>
-    /// Gets the registration of the specified service.
+    /// Gets the registration of a service interface which is known only at runtime.
     /// </summary>
-    /// <param name="serviceType">The type of the service.</param>
+    /// <param name="serviceType">The service interface.</param>
     /// <returns>The registration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="serviceType"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
     public static RadioServiceRegistration GetRegistration(Type serviceType)
         => TryGetRegistration(serviceType) ?? throw new InvalidOperationException($"The radio service {serviceType.FullName} has not been registered. Make sure the interface has the RadioService attribute and derives from IRadioService.");
 
     /// <summary>
-    /// Gets the shared channel of the service which accepts no link (<see cref="RadioServiceRegistration.EmptyChannel"/>).<br/>
-    /// Sending through its broker does nothing.
+    /// Gets the shared channel which never has a receiver (<see cref="RadioServiceRegistration.EmptyChannel"/>), so sending through its broker does nothing.
     /// </summary>
-    /// <typeparam name="TService">The type of the service.</typeparam>
+    /// <typeparam name="TService">The service interface.</typeparam>
     /// <returns>The empty channel.</returns>
-    /// <exception cref="InvalidOperationException">The service type is not registered.</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TService"/> is not a registered service interface: it is a class, or it has no <see cref="RadioServiceAttribute"/>.</exception>
     public static Channel<TService> GetEmptyChannel<TService>()
         where TService : class, IRadioService
         => RegistrationCache<TService>.EmptyChannel;
